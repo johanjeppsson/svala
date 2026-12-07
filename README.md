@@ -35,12 +35,19 @@ cargo build --release
 ./target/release/svala-server serve --listen 0.0.0.0:8580
 ```
 
+## API
+
+Everything (web UI, Android apps, third-party clients) uses the same versioned HTTP API under
+`/api/v1`. Conventions are in [docs/API.md](docs/API.md); the OpenAPI spec is
+[docs/openapi.json](docs/openapi.json) and is also served at `/api/v1/openapi.json`.
+
 ## Development
 
 ```sh
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 SVALA_REQUIRE_FFMPEG=1 cargo test --all-targets   # end-to-end tests need ffmpeg with libx264
+cargo run -q -- openapi > docs/openapi.json         # after changing the API
 ```
 
 CI runs the same checks on every pull request; PRs merge automatically once CI passes.

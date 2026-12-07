@@ -64,29 +64,4 @@ impl Report {
             println!("  {n:>6}  [{}] {cause}", mode.label());
         }
     }
-
-    pub fn to_json(&self) -> BTreeMap<String, serde_json::Value> {
-        let mut m = BTreeMap::new();
-        m.insert("client".into(), self.client.clone().into());
-        m.insert("total".into(), self.total.into());
-        m.insert("unprobed".into(), self.unprobed.into());
-        m.insert(
-            "modes".into(),
-            serde_json::to_value(
-                self.modes
-                    .iter()
-                    .map(|(k, v)| (k.label(), *v))
-                    .collect::<BTreeMap<_, _>>(),
-            )
-            .unwrap(),
-        );
-        m.insert(
-            "causes".into(),
-            serde_json::to_value(
-                self.causes.iter().map(|((mode, c), n)| serde_json::json!({"mode": mode.label(), "cause": c, "count": n})).collect::<Vec<_>>(),
-            )
-            .unwrap(),
-        );
-        m
-    }
 }

@@ -4,21 +4,47 @@ use serde::{Deserialize, Serialize};
 
 use crate::probe::{AudioStream, MediaInfo};
 
-/// What a client says it can play. Keys match `VideoStream::cap_key` / audio codec names.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// What a client can play. The server uses this to decide how to deliver media.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[schema(as = ClientCapabilities)]
 pub struct ClientCaps {
+    /// Client name, used in explanations (e.g. "Chrome").
+    #[schema(example = "Chrome")]
     pub name: String,
+    /// Playable containers: `mp4`, `mkv`, `webm`, `mov`, `mpegts`, `avi`.
+    #[schema(example = json!(["mp4", "webm"]))]
     pub containers: Vec<String>,
+    /// Decodable video codecs. ffmpeg codec names, with a `_10bit` suffix for 10-bit support:
+    /// `h264`, `h264_10bit`, `hevc`, `hevc_10bit`, `vp9`, `av1`, `av1_10bit`, `mpeg4`.
+    #[serde(rename = "video_codecs")]
+    #[schema(example = json!(["h264", "vp9", "av1"]))]
     pub video: Vec<String>,
+    /// Decodable audio codecs (ffmpeg names): `aac`, `mp3`, `opus`, `flac`, `vorbis`, `ac3`, `eac3`, `dts`, `truehd`.
+    #[serde(rename = "audio_codecs")]
+    #[schema(example = json!(["aac", "mp3", "opus", "flac"]))]
     pub audio: Vec<String>,
-    /// Can the client switch between audio tracks inside one file?
-    /// Browsers generally cannot, so a non-default track needs a remux.
+    /// Whether the client can switch between audio tracks inside one file.
+    /// Browsers generally can't, so choosing a non-default track then requires a remux.
     #[serde(default)]
     pub audio_track_switching: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// How an item is delivered, from cheapest to most expensive.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    utoipa::ToSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = PlaybackMode)]
 pub enum Mode {
     DirectPlay,
     Remux,

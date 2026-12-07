@@ -212,34 +212,115 @@ pub async fn delete_missing(
     Ok(n)
 }
 
-pub async fn shows(pool: &SqlitePool) -> Result<Vec<ShowRow>> {
+/// Paging + optional case-insensitive title filter, as used by list endpoints.
+#[derive(Debug, Clone)]
+pub struct ListParams {
+    pub q: Option<String>,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+fn like(q: &Option<String>) -> Option<String> {
+    q.as_ref()
+        .map(|q| q.trim())
+        .filter(|q| !q.is_empty())
+        .map(|q| {
+            format!(
+                "%{}%",
+                q.replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            )
+        })
+}
+
+pub async fn list_series(pool: &SqlitePool, p: &ListParams) -> Result<(Vec<ShowRow>, i64)> {
+    let pat = like(&p.q);
+    let rows = sqlx::query_as(
+        "SELECT s.id, s.title, s.year, s.plot, s.ids, COUNT(i.id) AS episodes
+         FROM shows s JOIN items i ON i.show_id = s.id
+         WHERE (? IS NULL OR s.title LIKE ? ESCAPE '\\')
+         GROUP BY s.id ORDER BY s.title COLLATE NOCASE LIMIT ? OFFSET ?",
+    )
+    .bind(&pat)
+    .bind(&pat)
+    .bind(p.limit)
+    .bind(p.offset)
+    .fetch_all(pool)
+    .await?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM shows s WHERE EXISTS (SELECT 1 FROM items i WHERE i.show_id = s.id)
+         AND (? IS NULL OR s.title LIKE ? ESCAPE '\\')",
+    )
+    .bind(&pat)
+    .bind(&pat)
+    .fetch_one(pool)
+    .await?;
+    Ok((rows, total))
+}
+
+pub async fn series(pool: &SqlitePool, id: i64) -> Result<Option<ShowRow>> {
     Ok(sqlx::query_as(
         "SELECT s.id, s.title, s.year, s.plot, s.ids, COUNT(i.id) AS episodes
-         FROM shows s JOIN items i ON i.show_id = s.id GROUP BY s.id ORDER BY s.title COLLATE NOCASE",
+         FROM shows s JOIN items i ON i.show_id = s.id WHERE s.id = ? GROUP BY s.id",
     )
-    .fetch_all(pool)
+    .bind(id)
+    .fetch_optional(pool)
     .await?)
 }
 
-pub async fn episodes(pool: &SqlitePool, show_id: i64) -> Result<Vec<ItemRow>> {
-    Ok(sqlx::query_as(concat!(
+pub async fn list_episodes(
+    pool: &SqlitePool,
+    show_id: i64,
+    season: Option<i64>,
+    p: &ListParams,
+) -> Result<(Vec<ItemRow>, i64)> {
+    let rows = sqlx::query_as(concat!(
         "SELECT ",
         item_cols!(),
-        " FROM items WHERE show_id = ? ORDER BY season IS NULL, season, episode, title"
+        " FROM items WHERE show_id = ? AND (? IS NULL OR season = ?)
+          ORDER BY season IS NULL, season, episode, title LIMIT ? OFFSET ?"
     ))
     .bind(show_id)
+    .bind(season)
+    .bind(season)
+    .bind(p.limit)
+    .bind(p.offset)
     .fetch_all(pool)
-    .await?)
+    .await?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM items WHERE show_id = ? AND (? IS NULL OR season = ?)",
+    )
+    .bind(show_id)
+    .bind(season)
+    .bind(season)
+    .fetch_one(pool)
+    .await?;
+    Ok((rows, total))
 }
 
-pub async fn movies(pool: &SqlitePool) -> Result<Vec<ItemRow>> {
-    Ok(sqlx::query_as(concat!(
+pub async fn list_movies(pool: &SqlitePool, p: &ListParams) -> Result<(Vec<ItemRow>, i64)> {
+    let pat = like(&p.q);
+    let rows = sqlx::query_as(concat!(
         "SELECT ",
         item_cols!(),
-        " FROM items WHERE kind = 'movie' ORDER BY title COLLATE NOCASE"
+        " FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')
+          ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"
     ))
+    .bind(&pat)
+    .bind(&pat)
+    .bind(p.limit)
+    .bind(p.offset)
     .fetch_all(pool)
-    .await?)
+    .await?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')",
+    )
+    .bind(&pat)
+    .bind(&pat)
+    .fetch_one(pool)
+    .await?;
+    Ok((rows, total))
 }
 
 pub async fn item(pool: &SqlitePool, id: i64) -> Result<Option<ItemRow>> {
