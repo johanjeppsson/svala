@@ -35,10 +35,10 @@ enum Cmd {
     Serve {
         #[arg(long, default_value = "0.0.0.0:8580")]
         listen: SocketAddr,
-        /// Max concurrent full (video) transcodes.
+        /// Max concurrent full (video) transcodes, until changed in the admin settings.
         #[arg(long, default_value_t = 2)]
         max_transcodes: usize,
-        /// Max concurrent remux / audio-only sessions.
+        /// Max concurrent remux / audio-only sessions, until changed in the admin settings.
         #[arg(long, default_value_t = 8)]
         max_remux: usize,
         /// Where extracted subtitles etc. are cached.
@@ -56,9 +56,14 @@ enum Cmd {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()),
+    use tracing_subscriber::prelude::*;
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into());
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_filter(filter))
+        // Recent warnings/errors for the admin dashboard, whatever RUST_LOG says.
+        .with(
+            svala_server::logs::CaptureLayer
+                .with_filter(tracing_subscriber::filter::LevelFilter::WARN),
         )
         .init();
     let cli = Cli::parse();
@@ -102,6 +107,7 @@ async fn main() -> Result<()> {
             cache_dir,
         } => {
             let limits = stream::Limits::new(max_transcodes, max_remux);
+            limits.load_settings(&pool).await?;
             let subs = std::sync::Arc::new(subs::SubStore::new(cache_dir.join("subs")));
             let enabled = db::get_setting::<bool>(&pool, subs::SETTING_BACKGROUND)
                 .await?
@@ -113,7 +119,10 @@ async fn main() -> Result<()> {
                 jobs.clone(),
                 pool.clone(),
             ));
-            let state = api::AppState::new(pool, limits, subs, jobs);
+            let state = api::AppState::new(pool, limits, subs, jobs).with_paths(api::ServerPaths {
+                db: Some(cli.db.clone()),
+                cache_dir: Some(cache_dir.clone()),
+            });
             let app = api::router(state).layer(tower_http::trace::TraceLayer::new_for_http());
             let listener = tokio::net::TcpListener::bind(listen).await?;
             tracing::info!(%listen, "listening");

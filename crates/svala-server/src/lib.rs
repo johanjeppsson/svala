@@ -1,15 +1,18 @@
 //! Svala media server library. The `svala-server` binary is a thin CLI over these modules.
 
 pub mod accounts;
+pub mod activity;
 pub mod api;
 pub mod db;
 pub mod jobs;
+pub mod logs;
 pub mod names;
 pub mod nfo;
 pub mod plan;
 pub mod probe;
 pub mod report;
 pub mod scan;
+pub mod status;
 pub mod stream;
 pub mod subs;
 pub mod watch;

@@ -2282,6 +2282,183 @@
         ]
       }
     },
+    "/api/v1/system/logs": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Recent warnings and errors from the server log.",
+        "operationId": "getRecentLogs",
+        "parameters": [
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Only this level and worse (`warn` = everything kept, `error` = errors only).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/LogLevel"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentLogs"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin, or admin actions not unlocked (`elevation_required`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/system/now-playing": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Who is watching what, and whether it's played directly or converted (and why).",
+        "operationId": "getNowPlaying",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NowPlaying"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin, or admin actions not unlocked (`elevation_required`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/system/now-playing/{id}/stop": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Stop a remux or transcode stream (frees its CPU). The client sees its stream end.",
+        "operationId": "stopPlayback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Playback session id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Stopped"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin, or admin actions not unlocked (`elevation_required`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Direct play: nothing to stop on the server",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/system/reports/playback": {
       "get": {
         "tags": [
@@ -2427,6 +2604,53 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin, or admin actions not unlocked (`elevation_required`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/system/status": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Server health: versions, load, disk space and stream slots, with warnings.",
+        "operationId": "getServerStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerStatus"
                 }
               }
             }
@@ -3310,6 +3534,40 @@
           }
         }
       },
+      "DiskUsage": {
+        "type": "object",
+        "description": "Free and total space of one filesystem.",
+        "required": [
+          "label",
+          "path",
+          "free_bytes",
+          "total_bytes",
+          "low"
+        ],
+        "properties": {
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string",
+            "description": "What lives there, e.g. \"Database, Cache\" or \"Library: Movies, Library: TV\"."
+          },
+          "low": {
+            "type": "boolean",
+            "description": "Under 5% or 2 GB free."
+          },
+          "path": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "ElevateRequest": {
         "type": "object",
         "description": "Unlock admin actions for the current session.",
@@ -3805,6 +4063,39 @@
         ],
         "description": "Profile lock to set."
       },
+      "LogEntry": {
+        "type": "object",
+        "description": "One log message.",
+        "required": [
+          "time",
+          "level",
+          "source",
+          "message"
+        ],
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/LogLevel"
+          },
+          "message": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "The part of the server that logged it, e.g. `svala_server::jobs`."
+          },
+          "time": {
+            "type": "string",
+            "description": "RFC 3339 with milliseconds."
+          }
+        }
+      },
+      "LogLevel": {
+        "type": "string",
+        "enum": [
+          "warn",
+          "error"
+        ]
+      },
       "Me": {
         "type": "object",
         "description": "The signed-in user and session state.",
@@ -3843,6 +4134,22 @@
           },
           "mode": {
             "$ref": "#/components/schemas/PlaybackMode"
+          }
+        }
+      },
+      "NowPlaying": {
+        "type": "object",
+        "description": "Current playback sessions.",
+        "required": [
+          "sessions"
+        ],
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaybackSession"
+            },
+            "description": "Most recently started first. Sessions idle for 10 minutes drop off."
           }
         }
       },
@@ -3989,6 +4296,121 @@
           }
         }
       },
+      "PlaybackSession": {
+        "type": "object",
+        "description": "Someone watching something.",
+        "required": [
+          "id",
+          "user_id",
+          "user_name",
+          "avatar_color",
+          "item_id",
+          "title",
+          "mode",
+          "summary",
+          "reasons",
+          "started_at",
+          "last_active_at",
+          "playing",
+          "stoppable"
+        ],
+        "properties": {
+          "avatar_color": {
+            "type": "string",
+            "example": "#e5a50a"
+          },
+          "device_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device name given at sign-in, if any."
+          },
+          "duration_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "episode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Identifies the session for `stopPlayback`. Not stable across server restarts."
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_active_at": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PlaybackMode"
+          },
+          "playing": {
+            "type": "boolean",
+            "description": "False when the client has gone quiet (paused, or closed without saying so)."
+          },
+          "position_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Last position the client reported."
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Why the server couldn't play it more directly, in plain language."
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "series_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set for episodes."
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "stoppable": {
+            "type": "boolean",
+            "description": "True for server-side streams (remux / transcode). Direct play reads the file and can't be\nstopped from the server."
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line on how it's played, e.g. \"Full transcode\"."
+          },
+          "title": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user_name": {
+            "type": "string"
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "Error response (RFC 9457). Clients should branch on `code`, never on `detail`.",
@@ -4094,6 +4516,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "RecentLogs": {
+        "type": "object",
+        "description": "Recent warnings and errors, kept in memory.",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogEntry"
+            },
+            "description": "Newest first; at most the last 200 since the server started."
+          }
+        }
       },
       "Role": {
         "type": "string",
@@ -4345,6 +4783,93 @@
           }
         }
       },
+      "ServerStatus": {
+        "type": "object",
+        "description": "Server health.",
+        "required": [
+          "version",
+          "started_at",
+          "uptime_seconds",
+          "cpu_count",
+          "database_bytes",
+          "cache_bytes",
+          "disks",
+          "streams",
+          "warnings"
+        ],
+        "properties": {
+          "cache_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Extracted subtitles and other cached files.",
+            "minimum": 0
+          },
+          "cpu_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "database_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Database file including its write-ahead log.",
+            "minimum": 0
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiskUsage"
+            },
+            "description": "One entry per filesystem in use (database, cache, library folders)."
+          },
+          "ffmpeg_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when ffmpeg can't be run: nothing but direct play will work."
+          },
+          "load_average": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "1, 5 and 15 minute load averages; null where unavailable."
+          },
+          "memory_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Memory used by the server process (not counting ffmpeg).",
+            "minimum": 0
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "streams": {
+            "$ref": "#/components/schemas/StreamUsage"
+          },
+          "uptime_seconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Things an admin should look at, in plain language. Empty when all is well."
+          }
+        }
+      },
       "Session": {
         "type": "object",
         "description": "A signed-in session.",
@@ -4393,7 +4918,9 @@
         "description": "Server settings. All fields are present in responses.",
         "required": [
           "background_subtitle_extraction",
-          "library_scan_interval_minutes"
+          "library_scan_interval_minutes",
+          "max_transcodes",
+          "max_remux"
         ],
         "properties": {
           "background_subtitle_extraction": {
@@ -4404,6 +4931,18 @@
             "type": "integer",
             "format": "int32",
             "description": "Minutes between automatic rescans of all libraries; 0 turns them off (default: 60).\nNetwork shares don't report file changes, so this is how new files are found.",
+            "minimum": 0
+          },
+          "max_remux": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Most remux / audio-only conversions at once. These are light: mostly reading and repackaging.",
+            "minimum": 0
+          },
+          "max_transcodes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Most full (video) transcodes at once. Each can keep a CPU core or more busy; further\nplayback that needs one is refused until one ends. 0 means only direct play, remux and\naudio conversion. Lowering it doesn't stop running streams.",
             "minimum": 0
           }
         }
@@ -4425,6 +4964,24 @@
             ],
             "format": "int32",
             "description": "0–10080 (one week).",
+            "minimum": 0
+          },
+          "max_remux": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1–64.",
+            "minimum": 0
+          },
+          "max_transcodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0–16.",
             "minimum": 0
           }
         },
@@ -4507,6 +5064,36 @@
           "copy",
           "transcode"
         ]
+      },
+      "StreamUsage": {
+        "type": "object",
+        "description": "Concurrent stream slots in use.",
+        "required": [
+          "transcodes_active",
+          "transcodes_max",
+          "remux_active",
+          "remux_max"
+        ],
+        "properties": {
+          "remux_active": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remux_max": {
+            "type": "integer",
+            "description": "Setting `max_remux`.",
+            "minimum": 0
+          },
+          "transcodes_active": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "transcodes_max": {
+            "type": "integer",
+            "description": "Setting `max_transcodes`.",
+            "minimum": 0
+          }
+        }
       },
       "SubtitleExtractionStatus": {
         "type": "object",

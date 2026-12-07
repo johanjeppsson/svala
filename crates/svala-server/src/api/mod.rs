@@ -3,6 +3,7 @@
 //! Conventions are documented in `docs/API.md`.
 
 pub mod auth;
+pub mod dashboard;
 pub mod error;
 pub mod jobs;
 pub mod libraries;
@@ -31,6 +32,17 @@ pub struct AppState {
     pub subs: Arc<SubStore>,
     pub login_guard: Arc<crate::accounts::LoginGuard>,
     pub jobs: Arc<crate::jobs::JobRunner>,
+    pub activity: Arc<crate::activity::Activity>,
+    pub paths: Arc<ServerPaths>,
+    /// Unix seconds.
+    pub started_at: i64,
+}
+
+/// Where the server keeps its files (for the status page). Unknown in some tests.
+#[derive(Debug, Default)]
+pub struct ServerPaths {
+    pub db: Option<std::path::PathBuf>,
+    pub cache_dir: Option<std::path::PathBuf>,
 }
 
 impl AppState {
@@ -47,7 +59,15 @@ impl AppState {
             subs,
             login_guard: Default::default(),
             jobs,
+            activity: Default::default(),
+            paths: Default::default(),
+            started_at: crate::accounts::now(),
         }
+    }
+
+    pub fn with_paths(mut self, paths: ServerPaths) -> Self {
+        self.paths = Arc::new(paths);
+        self
     }
 }
 
@@ -149,6 +169,10 @@ impl utoipa::Modify for SecuritySchemes {
         system::patch_settings,
 
         system::playback_report,
+        dashboard::now_playing,
+        dashboard::stop_playback,
+        dashboard::server_status,
+        dashboard::recent_logs,
         openapi_json,
     ),
     tags(
@@ -236,6 +260,13 @@ pub fn router(state: AppState) -> axum::Router {
             get(system::get_settings).patch(system::patch_settings),
         )
         .route("/system/jobs", get(jobs::list_jobs))
+        .route("/system/now-playing", get(dashboard::now_playing))
+        .route(
+            "/system/now-playing/{id}/stop",
+            post(dashboard::stop_playback),
+        )
+        .route("/system/status", get(dashboard::server_status))
+        .route("/system/logs", get(dashboard::recent_logs))
         .route("/system/reports/playback", get(system::playback_report))
         .route("/openapi.json", get(openapi_json))
         .fallback(error::unknown_route)
