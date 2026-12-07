@@ -24,7 +24,10 @@ Movies and TV series. Music, books and live TV are out of scope for now.
 
 Requires Rust (stable) and `ffmpeg`/`ffprobe` on the PATH.
 
+Requires Node.js 22+ to build the web app, which is embedded in the server binary.
+
 ```sh
+(cd web && npm ci && npm run build)
 cargo build --release
 # Scan (incremental; re-run any time)
 ./target/release/svala-server scan --tv /path/to/TV --movies /path/to/Movies
@@ -52,6 +55,17 @@ cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 SVALA_REQUIRE_FFMPEG=1 cargo test --all-targets   # end-to-end tests need ffmpeg with libx264
 cargo run -q -- openapi > docs/openapi.json         # after changing the API
+```
+
+Web app (`web/`, Svelte + TypeScript). Its API types are generated from `docs/openapi.json`, so
+`npm run check` fails when the UI and the API disagree.
+
+```sh
+cd web
+npm ci
+npm run dev      # hot-reloading UI on :5173, API calls proxied to SVALA_SERVER (default 127.0.0.1:8580)
+npm run check    # type-check against the API spec
+npm run build    # web/dist, embedded by the next cargo build
 ```
 
 CI runs the same checks on every pull request; PRs merge automatically once CI passes.

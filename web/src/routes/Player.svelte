@@ -67,6 +67,7 @@
   function loadAt(t: number) {
     if (!video || !plan) return;
     started = false;
+    currentTime = t;
     if (plan.seek_method === 'restart') {
       offset = t;
       video.src = `${plan.url}&start_seconds=${t.toFixed(1)}`;

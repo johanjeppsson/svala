@@ -201,7 +201,10 @@ fn every_ref_resolves() {
                     walk(x, spec, &format!("{at}/{k}"));
                 }
             }
-            serde_json::Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| walk(x, spec, &format!("{at}/{i}"))),
+            serde_json::Value::Array(a) => a
+                .iter()
+                .enumerate()
+                .for_each(|(i, x)| walk(x, spec, &format!("{at}/{i}"))),
             _ => {}
         }
     }

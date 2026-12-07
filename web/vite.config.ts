@@ -7,5 +7,5 @@ const target = process.env.SVALA_SERVER ?? 'http://127.0.0.1:8580';
 export default defineConfig({
   plugins: [svelte()],
   server: { proxy: { '/api': { target, changeOrigin: true } } },
-  build: { outDir: 'dist', emptyOutDir: true, sourcemap: true },
+  build: { outDir: 'dist', emptyOutDir: true, sourcemap: false },
 });

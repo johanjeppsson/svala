@@ -32,6 +32,20 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # The server embeds web/dist, so the web app is built before any Rust step.
+      - name: Web app (install, type-check against the API spec, build)
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm run build
+
       - name: Format
         run: cargo fmt --all --check
 
