@@ -136,6 +136,24 @@ CREATE TABLE images (
 CREATE UNIQUE INDEX images_slot ON images(IFNULL(show_id, 0), IFNULL(item_id, 0), IFNULL(season, -1), kind);
 CREATE INDEX images_item ON images(item_id);
 "#,
+    // 7: keep each source of names and metadata separately, so NFO files are optional. `title`,
+    // `year`, `plot`, `ids` (and an episode's numbers) become display values computed from them
+    // (see `refresh_display`).
+    r#"
+ALTER TABLE shows ADD COLUMN file_title TEXT;
+ALTER TABLE shows ADD COLUMN file_year INTEGER;
+ALTER TABLE shows ADD COLUMN file_ids TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE shows ADD COLUMN nfo TEXT;
+ALTER TABLE items ADD COLUMN file_title TEXT;
+ALTER TABLE items ADD COLUMN file_year INTEGER;
+ALTER TABLE items ADD COLUMN file_ids TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE items ADD COLUMN file_season INTEGER;
+ALTER TABLE items ADD COLUMN file_episode INTEGER;
+ALTER TABLE items ADD COLUMN nfo TEXT;
+ALTER TABLE libraries ADD COLUMN names_version INTEGER NOT NULL DEFAULT 0;
+UPDATE shows SET file_title = title, file_year = year;
+UPDATE items SET file_title = title, file_year = year, file_season = season, file_episode = episode;
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
@@ -256,24 +274,94 @@ macro_rules! item_cols {
 }
 pub(crate) use item_cols;
 
-pub async fn upsert_show(
+/// What the files say about a show, movie or episode, kept separately per source.
+#[derive(Debug, Clone, Default)]
+pub struct Sources {
+    /// From the folder or file name.
+    pub file_title: String,
+    pub file_year: Option<i64>,
+    /// Ids written into the folder or file name (`[tmdbid-1]`), JSON object.
+    pub file_ids: String,
+    pub file_season: Option<i64>,
+    pub file_episode: Option<i64>,
+    /// The NFO file's contents (JSON), if there is one. Only used when enabled.
+    pub nfo: Option<String>,
+}
+
+/// Setting: use NFO files' titles, plots and ids (default true).
+pub const SETTING_USE_NFO: &str = "use_nfo_metadata";
+
+pub async fn use_nfo(pool: &SqlitePool) -> Result<bool> {
+    Ok(get_setting(pool, SETTING_USE_NFO).await?.unwrap_or(true))
+}
+
+/// Recomputes display names and metadata from the sources: NFO (when enabled) over the
+/// file name; ids written in file names win over NFO ids.
+pub async fn refresh_display(pool: &SqlitePool, use_nfo: bool) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "UPDATE shows SET
+           title = COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.title') END, file_title, title),
+           year = COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.year') END, file_year),
+           plot = CASE WHEN ?1 THEN json_extract(nfo, '$.plot') END,
+           ids = json_patch(CASE WHEN ?1 THEN COALESCE(json_extract(nfo, '$.ids'), '{}') ELSE '{}' END, file_ids)",
+    )
+    .bind(use_nfo)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE items SET
+           title = COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.title') END, file_title, title),
+           year = COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.year') END, file_year),
+           plot = CASE WHEN ?1 THEN json_extract(nfo, '$.plot') END,
+           ids = json_patch(CASE WHEN ?1 THEN COALESCE(json_extract(nfo, '$.ids'), '{}') ELSE '{}' END, file_ids),
+           season = COALESCE(file_season, CASE WHEN ?1 THEN json_extract(nfo, '$.season') END),
+           episode = COALESCE(file_episode, CASE WHEN ?1 THEN json_extract(nfo, '$.episode') END)",
+    )
+    .bind(use_nfo)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Updates the name sources of an existing file (when names are re-derived without probing).
+pub async fn update_item_sources(
     pool: &SqlitePool,
-    folder: &str,
-    title: &str,
-    year: Option<i64>,
-    plot: Option<&str>,
-    ids: &str,
-) -> Result<i64> {
+    path: &str,
+    show_id: Option<i64>,
+    src: &Sources,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE items SET show_id = ?, file_title = ?, file_year = ?, file_ids = ?, file_season = ?,
+         file_episode = ?, nfo = ? WHERE path = ?",
+    )
+    .bind(show_id)
+    .bind(&src.file_title)
+    .bind(src.file_year)
+    .bind(&src.file_ids)
+    .bind(src.file_season)
+    .bind(src.file_episode)
+    .bind(&src.nfo)
+    .bind(path)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn upsert_show(pool: &SqlitePool, folder: &str, src: &Sources) -> Result<i64> {
     let row = sqlx::query(
-        "INSERT INTO shows (folder, title, year, plot, ids) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(folder) DO UPDATE SET title=excluded.title, year=excluded.year, plot=excluded.plot, ids=excluded.ids
+        "INSERT INTO shows (folder, title, file_title, file_year, file_ids, nfo) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(folder) DO UPDATE SET file_title=excluded.file_title, file_year=excluded.file_year,
+           file_ids=excluded.file_ids, nfo=excluded.nfo
          RETURNING id",
     )
     .bind(folder)
-    .bind(title)
-    .bind(year)
-    .bind(plot)
-    .bind(ids)
+    .bind(&src.file_title)
+    .bind(&src.file_title)
+    .bind(src.file_year)
+    .bind(&src.file_ids)
+    .bind(&src.nfo)
     .fetch_one(pool)
     .await?;
     Ok(row.get(0))
@@ -282,12 +370,7 @@ pub async fn upsert_show(
 pub struct NewItem<'a> {
     pub kind: &'a str,
     pub show_id: Option<i64>,
-    pub season: Option<i64>,
-    pub episode: Option<i64>,
-    pub title: &'a str,
-    pub year: Option<i64>,
-    pub plot: Option<&'a str>,
-    pub ids: &'a str,
+    pub sources: &'a Sources,
     pub path: &'a str,
     pub size: i64,
     pub mtime: i64,
@@ -298,21 +381,24 @@ pub struct NewItem<'a> {
 
 pub async fn upsert_item(pool: &SqlitePool, it: &NewItem<'_>) -> Result<()> {
     sqlx::query(
-        "INSERT INTO items (kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(path) DO UPDATE SET kind=excluded.kind, show_id=excluded.show_id, season=excluded.season,
-           episode=excluded.episode, title=excluded.title, year=excluded.year, plot=excluded.plot, ids=excluded.ids,
+        "INSERT INTO items (kind, show_id, title, file_title, file_year, file_ids, file_season, file_episode, nfo,
+           path, size, mtime, media, sidecars, probe_error)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(path) DO UPDATE SET kind=excluded.kind, show_id=excluded.show_id,
+           file_title=excluded.file_title, file_year=excluded.file_year, file_ids=excluded.file_ids,
+           file_season=excluded.file_season, file_episode=excluded.file_episode, nfo=excluded.nfo,
            size=excluded.size, mtime=excluded.mtime, media=excluded.media, sidecars=excluded.sidecars,
            probe_error=excluded.probe_error",
     )
     .bind(it.kind)
     .bind(it.show_id)
-    .bind(it.season)
-    .bind(it.episode)
-    .bind(it.title)
-    .bind(it.year)
-    .bind(it.plot)
-    .bind(it.ids)
+    .bind(&it.sources.file_title)
+    .bind(&it.sources.file_title)
+    .bind(it.sources.file_year)
+    .bind(&it.sources.file_ids)
+    .bind(it.sources.file_season)
+    .bind(it.sources.file_episode)
+    .bind(&it.sources.nfo)
     .bind(it.path)
     .bind(it.size)
     .bind(it.mtime)

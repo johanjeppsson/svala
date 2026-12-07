@@ -48,6 +48,23 @@
       </span>
     </label>
 
+    <label class="panel check">
+      <input
+        type="checkbox"
+        checked={settings.use_nfo_metadata}
+        onchange={(e) => save({ use_nfo_metadata: e.currentTarget.checked }, 'NFO files')}
+      />
+      <span>
+        <b>Use NFO files</b> <span class="dim small">(default: on)</span>
+        <span class="d">
+          Other media servers and tools (Kodi, Jellyfin, Sonarr, Radarr) can write <code>.nfo</code> files with titles,
+          plots and ids next to the media. When on, Svala uses them. When off, names come only from file and folder
+          names (and from the metadata provider once items are identified). Ids written into folder names, such as
+          <code>[tmdbid-1234]</code>, are always used. Changes apply immediately.
+        </span>
+      </span>
+    </label>
+
     <div class="panel stack">
       <div>
         <b>Automatic library rescans</b> <span class="dim small">(default: every 60 minutes)</span>

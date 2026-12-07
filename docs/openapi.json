@@ -5588,7 +5588,8 @@
           "background_subtitle_extraction",
           "library_scan_interval_minutes",
           "max_transcodes",
-          "max_remux"
+          "max_remux",
+          "use_nfo_metadata"
         ],
         "properties": {
           "background_subtitle_extraction": {
@@ -5612,6 +5613,10 @@
             "format": "int32",
             "description": "Most full (video) transcodes at once. Each can keep a CPU core or more busy; further\nplayback that needs one is refused until one ends. 0 means only direct play, remux and\naudio conversion. Lowering it doesn't stop running streams.",
             "minimum": 0
+          },
+          "use_nfo_metadata": {
+            "type": "boolean",
+            "description": "Use titles, plots and ids from NFO files next to the media (default: true). Off means\nnames come from file and folder names only (and, once identified, from the metadata\nprovider). Applies immediately, without a rescan."
           }
         }
       },
@@ -5651,6 +5656,12 @@
             "format": "int32",
             "description": "0–16.",
             "minimum": 0
+          },
+          "use_nfo_metadata": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
