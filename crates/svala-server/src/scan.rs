@@ -3,6 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 
 use anyhow::Result;
@@ -27,7 +29,7 @@ pub struct Sidecar {
     pub forced: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Stats {
     pub files: usize,
     pub unchanged: usize,
@@ -197,6 +199,48 @@ async fn ensure_show(
     Ok(id)
 }
 
+impl LibKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LibKind::Tv => "tv",
+            LibKind::Movies => "movies",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "tv" => Some(LibKind::Tv),
+            "movies" => Some(LibKind::Movies),
+            _ => None,
+        }
+    }
+}
+
+/// Live progress and cancellation for a running scan.
+#[derive(Debug, Default)]
+pub struct ScanCtl {
+    pub cancel: AtomicBool,
+    /// Files processed so far.
+    pub done: AtomicUsize,
+    /// New or changed files to process; unknown (`None`) while walking the folder.
+    pub total: Mutex<Option<usize>>,
+    /// File being processed.
+    pub current: Mutex<Option<String>>,
+}
+
+/// Returned (as the error) when a scan was cancelled.
+#[derive(Debug)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("scan cancelled")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+/// Scans a folder, registering it as a library first if needed (CLI and tests).
 pub async fn scan(
     pool: &SqlitePool,
     root: &Path,
@@ -204,21 +248,49 @@ pub async fn scan(
     concurrency: usize,
 ) -> Result<Stats> {
     let root = root.canonicalize()?;
-    let root_str = format!("{}/", root.display());
-    let library_name = root
+    let name = root
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| root.display().to_string());
-    let kind_str = match kind {
-        LibKind::Tv => "tv",
-        LibKind::Movies => "movies",
-    };
-    let library_id =
-        db::ensure_library(pool, &root.display().to_string(), kind_str, &library_name).await?;
+    let path = root.display().to_string();
+    db::ensure_library(pool, &path, kind.as_str(), &name).await?;
+    let lib = db::libraries(pool, db::Access::ALL)
+        .await?
+        .into_iter()
+        .find(|l| l.path == path)
+        .ok_or_else(|| anyhow::anyhow!("library vanished"))?;
+    scan_library(pool, &lib, concurrency, &ScanCtl::default()).await
+}
+
+/// Incrementally scans one library.
+pub async fn scan_library(
+    pool: &SqlitePool,
+    lib: &db::LibraryRow,
+    concurrency: usize,
+    ctl: &ScanCtl,
+) -> Result<Stats> {
+    let kind = LibKind::parse(&lib.kind)
+        .ok_or_else(|| anyhow::anyhow!("unknown library kind {}", lib.kind))?;
+    let root = PathBuf::from(&lib.path);
+    anyhow::ensure!(
+        tokio::fs::metadata(&root).await.is_ok_and(|m| m.is_dir()),
+        "The folder {} can't be read. Is the network share mounted?",
+        root.display()
+    );
+    let root_str = format!("{}/", root.display());
+    let library_id = lib.id;
     info!(root = %root.display(), ?kind, "walking");
     let walk_root = root.clone();
     let found = tokio::task::spawn_blocking(move || walk(&walk_root)).await?;
     let known = db::known_files(pool, &root_str).await?;
+    // An unmounted network share looks like an empty folder. Never treat that as "everything was
+    // deleted": it would drop the library and everyone's watch state.
+    anyhow::ensure!(
+        !found.is_empty() || known.is_empty(),
+        "Found no video files in {}, but the library had {}. Is the network share mounted? Nothing was removed.",
+        root.display(),
+        known.len()
+    );
     let mut stats = Stats {
         files: found.len(),
         ..Default::default()
@@ -233,6 +305,7 @@ pub async fn scan(
         .filter(|f| known.get(&*f.path.to_string_lossy()) != Some(&(f.size, f.mtime)))
         .collect();
     stats.unchanged = stats.files - todo.len();
+    *ctl.total.lock().unwrap() = Some(todo.len());
     info!(files = stats.files, to_probe = todo.len(), "probing");
 
     // Probe + read NFO/sidecars concurrently (bounded); write to the DB sequentially.
@@ -256,7 +329,12 @@ pub async fn scan(
     let mut show_cache = HashMap::new();
     let mut done = 0usize;
     while let Some((f, media, episode_nfo, movie_nfo, sidecars)) = results.next().await {
+        if ctl.cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled.into());
+        }
         done += 1;
+        ctl.done.store(done, Ordering::Relaxed);
+        *ctl.current.lock().unwrap() = f.path.file_name().map(|n| n.to_string_lossy().into_owned());
         if done.is_multiple_of(100) {
             info!(done, "progress");
         }

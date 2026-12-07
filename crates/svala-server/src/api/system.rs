@@ -41,6 +41,9 @@ pub async fn info(State(s): State<AppState>) -> ApiResult<Json<ServerInfo>> {
 pub struct Settings {
     /// Pre-extract embedded subtitles in the background (default: true).
     pub background_subtitle_extraction: bool,
+    /// Minutes between automatic rescans of all libraries; 0 turns them off (default: 60).
+    /// Network shares don't report file changes, so this is how new files are found.
+    pub library_scan_interval_minutes: u32,
 }
 
 /// Partial settings update: only fields present are changed.
@@ -48,6 +51,8 @@ pub struct Settings {
 #[serde(deny_unknown_fields)]
 pub struct SettingsPatch {
     pub background_subtitle_extraction: Option<bool>,
+    /// 0–10080 (one week).
+    pub library_scan_interval_minutes: Option<u32>,
 }
 
 /// Get server settings.
@@ -60,10 +65,14 @@ pub struct SettingsPatch {
         (status = 403, description = "Not an admin, or admin actions not unlocked (`elevation_required`)", body = Problem, content_type = "application/problem+json"),
     )
 )]
-pub async fn get_settings(State(s): State<AppState>, _admin: AdminUser) -> Json<Settings> {
-    Json(Settings {
+pub async fn get_settings(
+    State(s): State<AppState>,
+    _admin: AdminUser,
+) -> ApiResult<Json<Settings>> {
+    Ok(Json(Settings {
         background_subtitle_extraction: s.subs.background_enabled(),
-    })
+        library_scan_interval_minutes: crate::jobs::scan_interval_minutes(&s.pool).await?,
+    }))
 }
 
 /// Change server settings. Changes apply immediately and persist across restarts.
@@ -83,77 +92,102 @@ pub async fn patch_settings(
     admin: AdminUser,
     Json(patch): Json<SettingsPatch>,
 ) -> ApiResult<Json<Settings>> {
+    if let Some(m) = patch.library_scan_interval_minutes {
+        if m > 7 * 24 * 60 {
+            return Err(ApiError::bad_request(
+                "library_scan_interval_minutes must be 0–10080.",
+            ));
+        }
+        db::set_setting(&s.pool, crate::jobs::SETTING_SCAN_INTERVAL, &m).await?;
+    }
     if let Some(on) = patch.background_subtitle_extraction {
         db::set_setting(&s.pool, subs::SETTING_BACKGROUND, &on).await?;
         s.subs.set_background_enabled(on);
         tracing::info!(on, "background subtitle extraction switched");
     }
-    Ok(get_settings(State(s), admin).await)
+    get_settings(State(s), admin).await
 }
 
-/// Progress of background subtitle extraction.
+/// Query for browsing server folders.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DirectoryQuery {
+    /// Absolute folder path; defaults to `/`.
+    pub path: Option<String>,
+}
+
+/// A subfolder.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct SubtitleExtractionJob {
-    pub enabled: bool,
-    /// Files queued in the current pass.
-    pub total: usize,
-    /// Files processed in the current pass.
-    pub done: usize,
-    pub failed: usize,
-    /// Title of the file being processed, if any.
-    pub current: Option<String>,
-    /// Waiting because something is playing or a player needs another file's subtitles.
-    pub paused: bool,
+pub struct DirectoryEntry {
+    pub name: String,
+    /// Absolute path, to browse into or use as a library folder.
+    pub path: String,
 }
 
-/// Active streams and their limits.
+/// The subfolders of a folder on the server.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct StreamStatus {
-    pub active_transcodes: usize,
-    pub max_transcodes: usize,
-    pub active_remuxes: usize,
-    pub max_remuxes: usize,
-    /// True when nothing is playing.
-    pub idle: bool,
+pub struct DirectoryListing {
+    /// The folder listed (absolute, with symlinks resolved).
+    pub path: String,
+    /// The folder above; null at `/`.
+    pub parent: Option<String>,
+    /// Subfolders sorted by name. Hidden folders and NAS system folders are left out.
+    pub directories: Vec<DirectoryEntry>,
 }
 
-/// Background work and active streams.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct Jobs {
-    pub subtitle_extraction: SubtitleExtractionJob,
-    pub streams: StreamStatus,
-}
-
-/// What the server is doing: background jobs and active streams.
+/// Browse folders on the server, e.g. to pick a library folder.
 #[utoipa::path(
-    get, path = "/api/v1/system/jobs", operation_id = "getJobs", tag = "system",
+    get, path = "/api/v1/system/directories", operation_id = "browseDirectory", tag = "system",
     security(("bearer" = []), ("cookie" = [])),
+    params(DirectoryQuery),
     responses(
-        (status = 200, body = Jobs),
+        (status = 200, body = DirectoryListing),
+        (status = 400, description = "Not an absolute path, or not a readable folder", body = Problem, content_type = "application/problem+json"),
         (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Not an admin, or admin actions not unlocked (`elevation_required`)", body = Problem, content_type = "application/problem+json"),
     )
 )]
-pub async fn jobs(State(s): State<AppState>, _admin: AdminUser) -> Json<Jobs> {
-    let p = s.subs.progress.lock().unwrap().clone();
-    let l = &s.limits;
-    Json(Jobs {
-        subtitle_extraction: SubtitleExtractionJob {
-            enabled: s.subs.background_enabled(),
-            total: p.total,
-            done: p.done,
-            failed: p.failed,
-            current: p.current,
-            paused: p.paused_for_playback,
-        },
-        streams: StreamStatus {
-            active_transcodes: l.transcode_max() - l.transcode.available_permits(),
-            max_transcodes: l.transcode_max(),
-            active_remuxes: l.remux_max() - l.remux.available_permits(),
-            max_remuxes: l.remux_max(),
-            idle: l.playback_idle(),
-        },
-    })
+pub async fn browse_directory(
+    _admin: AdminUser,
+    Query(q): Query<DirectoryQuery>,
+) -> ApiResult<Json<DirectoryListing>> {
+    let raw = q.path.unwrap_or_else(|| "/".into());
+    if !raw.starts_with('/') {
+        return Err(ApiError::bad_request("path must be absolute."));
+    }
+    let unreadable = || ApiError::bad_request(format!("{raw} isn't a readable folder."));
+    let path = tokio::fs::canonicalize(&raw)
+        .await
+        .map_err(|_| unreadable())?;
+    let mut rd = tokio::fs::read_dir(&path).await.map_err(|_| unreadable())?;
+    let mut directories = vec![];
+    while let Ok(Some(e)) = rd.next_entry().await {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let lower = name.to_lowercase();
+        if name.starts_with('.')
+            || name.starts_with('@')
+            || lower == "#recycle"
+            || lower == "lost+found"
+        {
+            continue;
+        }
+        // Follows symlinks, so linked folders show up too.
+        if tokio::fs::metadata(e.path())
+            .await
+            .is_ok_and(|m| m.is_dir())
+        {
+            directories.push(DirectoryEntry {
+                path: e.path().to_string_lossy().into_owned(),
+                name,
+            });
+        }
+    }
+    directories.sort_by_key(|d| d.name.to_lowercase());
+    Ok(Json(DirectoryListing {
+        parent: path.parent().map(|p| p.to_string_lossy().into_owned()),
+        path: path.to_string_lossy().into_owned(),
+        directories,
+    }))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]

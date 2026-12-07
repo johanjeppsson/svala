@@ -38,6 +38,16 @@ cargo run -q -- openapi > docs/openapi.json
 | `PUT` | Full replacement (rare). |
 | `DELETE` | Remove. |
 
+Actions that aren't create/update/delete are `POST` to a verb sub-resource, e.g.
+`POST /system/jobs/{id}/cancel`.
+
+## Long-running work
+
+Work that takes more than a moment (scanning a library, ...) runs as a **job**. Starting it returns
+`202 Accepted` with the job in the body and its URL in the `Location` header
+(`/api/v1/system/jobs/{id}`). Poll that until `state` is `succeeded`, `failed` or `cancelled`.
+Starting work that is already queued or running returns the existing job instead of a duplicate.
+
 ## JSON
 
 - Field names are `snake_case`. Enum values are `snake_case` strings.

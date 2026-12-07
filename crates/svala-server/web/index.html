@@ -311,7 +311,7 @@ async function viewSettings() {
 }
 async function refreshJobs() {
   const el = $('#jobstatus'); if (!el) return;
-  const j = (await api('/system/jobs')).subtitle_extraction;
+  const j = (await api('/system/background-tasks')).subtitle_extraction;
   el.textContent = !j.enabled ? 'Off.'
     : j.total === 0 ? 'All subtitles are extracted. Checking for new files every 10 minutes.'
     : `${j.done} of ${j.total} files processed${j.failed ? ` (${j.failed} failed)` : ''}` +

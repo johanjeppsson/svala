@@ -179,7 +179,8 @@ async fn background_subtitle_setting_persists_and_worker_extracts() {
         Some(false)
     );
     assert_eq!(
-        json_call(&app, "GET", "/api/v1/system/jobs", None).await["subtitle_extraction"]["enabled"],
+        json_call(&app, "GET", "/api/v1/system/background-tasks", None).await["subtitle_extraction"]
+            ["enabled"],
         false
     );
 

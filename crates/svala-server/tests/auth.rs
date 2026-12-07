@@ -51,6 +51,9 @@ async fn setup_runs_once_and_everything_else_needs_a_session() {
             env.pool.clone(),
             svala_server::stream::Limits::new(1, 1),
             store,
+            svala_server::jobs::JobRunner::start(env.pool.clone())
+                .await
+                .unwrap(),
         )),
         token: None,
     };

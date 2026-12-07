@@ -158,6 +158,9 @@ pub async fn app(env: &Env, background_subs: bool) -> App {
         env.pool.clone(),
         stream::Limits::new(1, 2),
         store,
+        svala_server::jobs::JobRunner::start(env.pool.clone())
+            .await
+            .unwrap(),
     ));
     let anon = App {
         router,
@@ -211,6 +214,18 @@ pub async fn call(
             .unwrap()
             .to_vec(),
     )
+}
+
+/// Polls a job until it finishes (30 s timeout) and returns it.
+pub async fn wait_for_job(app: &App, id: i64) -> Value {
+    for _ in 0..300 {
+        let job = json_call(app, "GET", &format!("/api/v1/system/jobs/{id}"), None).await;
+        if !["queued", "running"].contains(&job["state"].as_str().unwrap()) {
+            return job;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("job {id} didn't finish");
 }
 
 /// Calls and expects a 2xx JSON response.

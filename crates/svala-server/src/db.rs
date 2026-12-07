@@ -98,6 +98,24 @@ CREATE TABLE user_item_state (
 );
 CREATE INDEX user_item_state_recent ON user_item_state(user_id, last_played_at);
 "#,
+    // 4: background job history
+    r#"
+CREATE TABLE jobs (
+    id              INTEGER PRIMARY KEY,
+    kind            TEXT NOT NULL,             -- 'library_scan'
+    library_id      INTEGER REFERENCES libraries(id) ON DELETE SET NULL,
+    trigger         TEXT NOT NULL,             -- 'manual' | 'scheduled' | 'library_added'
+    state           TEXT NOT NULL,             -- 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+    progress_done   INTEGER NOT NULL DEFAULT 0,
+    progress_total  INTEGER,
+    error           TEXT,
+    result          TEXT,                      -- JSON, kind-specific
+    created_at      INTEGER NOT NULL,
+    started_at      INTEGER,
+    finished_at     INTEGER
+);
+CREATE INDEX jobs_library ON jobs(library_id, finished_at);
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
@@ -540,6 +558,99 @@ pub async fn assign_library(pool: &SqlitePool, root: &str, library_id: i64) -> R
     .execute(pool)
     .await?;
     Ok(())
+}
+
+pub async fn library(pool: &SqlitePool, id: i64, a: Access) -> Result<Option<LibraryRow>> {
+    Ok(sqlx::query_as(
+        "SELECT id, name, kind, path FROM libraries
+         WHERE id = ? AND (? OR id IN (SELECT library_id FROM user_libraries WHERE user_id = ?))",
+    )
+    .bind(id)
+    .bind(a.all)
+    .bind(a.user_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn library_name_taken(
+    pool: &SqlitePool,
+    name: &str,
+    except: Option<i64>,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM libraries WHERE name = ? COLLATE NOCASE AND id IS NOT ?)",
+    )
+    .bind(name)
+    .bind(except)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// An existing library whose folder contains, or is inside, `path` (libraries must not overlap).
+pub async fn overlapping_library(pool: &SqlitePool, path: &str) -> Result<Option<LibraryRow>> {
+    Ok(sqlx::query_as(
+        "SELECT id, name, kind, path FROM libraries
+         WHERE path = ?1
+            OR substr(?1, 1, length(path) + 1) = path || '/'
+            OR substr(path, 1, length(?1) + 1) = ?1 || '/'",
+    )
+    .bind(path)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn create_library(pool: &SqlitePool, name: &str, kind: &str, path: &str) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar(
+            "INSERT INTO libraries (name, kind, path) VALUES (?, ?, ?) RETURNING id",
+        )
+        .bind(name)
+        .bind(kind)
+        .bind(path)
+        .fetch_one(pool)
+        .await?,
+    )
+}
+
+pub async fn rename_library(pool: &SqlitePool, id: i64, name: &str) -> Result<()> {
+    sqlx::query("UPDATE libraries SET name = ? WHERE id = ?")
+        .bind(name)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Removes a library and everything scanned from it (watch state included). Files are untouched.
+pub async fn delete_library(pool: &SqlitePool, lib: &LibraryRow) -> Result<()> {
+    let root = format!("{}/", lib.path);
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM items WHERE library_id = ? OR substr(path, 1, length(?2)) = ?2")
+        .bind(lib.id)
+        .bind(&root)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM shows WHERE library_id = ? OR substr(folder, 1, length(?2)) = ?2")
+        .bind(lib.id)
+        .bind(&root)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM libraries WHERE id = ?")
+        .bind(lib.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Number of items per library.
+pub async fn library_item_counts(pool: &SqlitePool) -> Result<std::collections::HashMap<i64, i64>> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT library_id, COUNT(*) FROM items WHERE library_id IS NOT NULL GROUP BY library_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 pub async fn libraries(pool: &SqlitePool, a: Access) -> Result<Vec<LibraryRow>> {

@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod api;
 pub mod db;
+pub mod jobs;
 pub mod names;
 pub mod nfo;
 pub mod plan;
