@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod activity;
 pub mod api;
+pub mod artwork;
 pub mod db;
 pub mod jobs;
 pub mod logs;

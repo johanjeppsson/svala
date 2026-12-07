@@ -59,6 +59,16 @@
       {/if}
     </div>
     <div class="panel">
+      <div class="dim small">Artwork</div>
+      {#if tasks.artwork.total === 0}
+        <div>All sizes ready</div>
+      {:else}
+        <div>Preparing {tasks.artwork.done} of {tasks.artwork.total} images</div>
+        <div class="dim small">{tasks.artwork.paused ? 'Paused while something is playing' : 'Resized copies for faster browsing'}</div>
+        <div class="bar"><div style:width="{(100 * tasks.artwork.done) / tasks.artwork.total}%"></div></div>
+      {/if}
+    </div>
+    <div class="panel">
       <div class="dim small">Automatic rescans</div>
       {#if tasks.scheduled_scans.enabled}
         <div>Every {tasks.scheduled_scans.interval_minutes} min</div>

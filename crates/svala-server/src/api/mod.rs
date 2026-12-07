@@ -6,6 +6,7 @@ pub mod auth;
 pub mod dashboard;
 pub mod devices;
 pub mod error;
+pub mod images;
 pub mod jobs;
 pub mod libraries;
 pub mod library;
@@ -34,6 +35,7 @@ pub struct AppState {
     pub login_guard: Arc<crate::accounts::LoginGuard>,
     pub jobs: Arc<crate::jobs::JobRunner>,
     pub activity: Arc<crate::activity::Activity>,
+    pub images: Arc<crate::artwork::ImageCache>,
     pub paths: Arc<ServerPaths>,
     /// Unix seconds.
     pub started_at: i64,
@@ -61,12 +63,15 @@ impl AppState {
             login_guard: Default::default(),
             jobs,
             activity: Default::default(),
+            images: crate::artwork::ImageCache::new(None),
             paths: Default::default(),
             started_at: crate::accounts::now(),
         }
     }
 
     pub fn with_paths(mut self, paths: ServerPaths) -> Self {
+        self.images =
+            crate::artwork::ImageCache::new(paths.cache_dir.as_ref().map(|c| c.join("images")));
         self.paths = Arc::new(paths);
         self
     }
@@ -168,6 +173,7 @@ impl utoipa::Modify for SecuritySchemes {
         library::list_episodes,
         library::list_movies,
         library::get_item,
+        images::get_image,
         playback::playback_plan,
         playback::file,
         playback::stream_item,
@@ -268,6 +274,7 @@ pub fn router(state: AppState) -> axum::Router {
         .route("/series/{id}/episodes", get(library::list_episodes))
         .route("/movies", get(library::list_movies))
         .route("/items/{id}", get(library::get_item))
+        .route("/images/{id}", get(images::get_image))
         .route("/items/{id}/playback-plan", post(playback::playback_plan))
         .route("/items/{id}/file", get(playback::file))
         .route("/items/{id}/stream", get(playback::stream_item))

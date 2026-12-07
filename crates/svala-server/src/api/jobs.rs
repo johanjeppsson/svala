@@ -234,6 +234,17 @@ pub struct ScheduledScanStatus {
 pub struct BackgroundTasks {
     pub subtitle_extraction: SubtitleExtractionStatus,
     pub scheduled_scans: ScheduledScanStatus,
+    pub artwork: ArtworkStatus,
+}
+
+/// Preparing resized copies of artwork, so browsing doesn't wait on resizing.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ArtworkStatus {
+    /// Images being prepared in the current round (0 when all are ready).
+    pub total: usize,
+    pub done: usize,
+    /// Waiting because something is playing.
+    pub paused: bool,
 }
 
 /// Status of continuous background work: subtitle extraction and automatic rescans.
@@ -261,6 +272,14 @@ pub async fn background_tasks(
             failed: p.failed,
             current: p.current,
             paused: p.paused_for_playback,
+        },
+        artwork: {
+            let a = s.images.progress.lock().unwrap().clone();
+            ArtworkStatus {
+                total: a.total,
+                done: a.done,
+                paused: a.paused_for_playback,
+            }
         },
         scheduled_scans: ScheduledScanStatus {
             enabled: interval > 0,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Art from '../components/Art.svelte';
   import ItemCard from '../components/ItemCard.svelte';
   import { all, api, client, errorMessage, type S } from '../lib/api/client';
   import { ui } from '../lib/ui.svelte';
@@ -45,23 +46,26 @@
   {#if loaded && !series.length}
     <div class="empty">No series yet. An admin can add a library under <a href="/admin/libraries">Admin → Libraries</a>.</div>
   {/if}
-  <div class="grid">
+  <div class="posters">
     {#each filtered as s (s.id)}
-      <a class="card" href="/series/{s.id}">
+      <a class="card plain" href="/series/{s.id}">
+        <Art url={s.images.poster} title={s.title}>
+          {#if s.played_episode_count}
+            <div class="bar over"><div style:width="{(100 * s.played_episode_count) / s.episode_count}%"></div></div>
+          {/if}
+        </Art>
         <div class="t">{s.title}</div>
         <div class="dim small">
           {s.year ?? ''}
           {s.year ? '·' : ''}
           {s.played_episode_count ? `${s.played_episode_count}/${s.episode_count} watched` : `${s.episode_count} episodes`}
         </div>
-        {#if s.played_episode_count}
-          <div class="bar" style="margin-top:10px"><div style:width="{(100 * s.played_episode_count) / s.episode_count}%"></div></div>
-        {/if}
       </a>
     {/each}
   </div>
 </div>
 
 <style>
-  .t { font-weight: 600; }
+  .t { font-weight: 600; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .over { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0; }
 </style>

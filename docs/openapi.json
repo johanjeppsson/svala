@@ -234,6 +234,90 @@
         ]
       }
     },
+    "/api/v1/images/{id}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "An image (poster, backdrop, logo, ...). Use the URLs in `images` fields rather than building\nthem: they include the version, and responses can then be cached indefinitely.",
+        "operationId": "getImage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Image id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "width",
+            "in": "query",
+            "description": "Maximum width in pixels. Rounded up to one of 160, 320, 480, 720, 1080, 1280 or 1920;\nimages are never scaled up. Omit for the original.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "description": "The image's version, as in the URLs the API hands out. Not checked; it only makes the URL\nchange when the image does.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image",
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}": {
       "get": {
         "tags": [
@@ -3656,6 +3740,30 @@
   },
   "components": {
     "schemas": {
+      "ArtworkStatus": {
+        "type": "object",
+        "description": "Preparing resized copies of artwork, so browsing doesn't wait on resizing.",
+        "required": [
+          "total",
+          "done",
+          "paused"
+        ],
+        "properties": {
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Waiting because something is playing."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Images being prepared in the current round (0 when all are ready).",
+            "minimum": 0
+          }
+        }
+      },
       "AudioOut": {
         "type": "string",
         "enum": [
@@ -3725,9 +3833,13 @@
         "description": "Continuous background work.",
         "required": [
           "subtitle_extraction",
-          "scheduled_scans"
+          "scheduled_scans",
+          "artwork"
         ],
         "properties": {
+          "artwork": {
+            "$ref": "#/components/schemas/ArtworkStatus"
+          },
           "scheduled_scans": {
             "$ref": "#/components/schemas/ScheduledScanStatus"
           },
@@ -4097,6 +4209,47 @@
           "too_many_attempts"
         ]
       },
+      "Images": {
+        "type": "object",
+        "description": "Artwork. Each is a URL of `getImage`, valid as long as the image doesn't change (so it can\nbe cached indefinitely). Add `&width=<pixels>` to get a smaller copy.",
+        "properties": {
+          "backdrop": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Landscape (16:9) background, usually without text."
+          },
+          "banner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wide banner (about 5.4:1)."
+          },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The title as a transparent logo."
+          },
+          "poster": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Portrait (2:3) key art."
+          },
+          "thumb": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Episode still (16:9)."
+          }
+        }
+      },
       "Item": {
         "type": "object",
         "description": "A playable item (movie or episode).",
@@ -4107,7 +4260,8 @@
           "provider_ids",
           "file_name",
           "size_bytes",
-          "user_data"
+          "user_data",
+          "images"
         ],
         "properties": {
           "container": {
@@ -4137,6 +4291,10 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "images": {
+            "$ref": "#/components/schemas/Images",
+            "description": "The item's own artwork: posters and backdrops for movies, `thumb` for episodes."
           },
           "kind": {
             "$ref": "#/components/schemas/ItemKind"
@@ -4177,6 +4335,17 @@
             ],
             "format": "int64",
             "description": "Set for episodes."
+          },
+          "series_images": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Images",
+                "description": "For episodes: the series' artwork, e.g. for a poster or backdrop when the episode has\nno thumb."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "series_title": {
             "type": [
@@ -5184,7 +5353,8 @@
           "title",
           "provider_ids",
           "episode_count",
-          "played_episode_count"
+          "played_episode_count",
+          "images"
         ],
         "properties": {
           "episode_count": {
@@ -5194,6 +5364,9 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "images": {
+            "$ref": "#/components/schemas/Images"
           },
           "overview": {
             "type": [

@@ -121,6 +121,21 @@ CREATE INDEX jobs_library ON jobs(library_id, finished_at);
 ALTER TABLE sessions ADD COLUMN client TEXT;
 CREATE INDEX sessions_user ON sessions(user_id);
 "#,
+    // 6: artwork. One image per slot: a show's (season NULL) or season's poster etc., or an item's.
+    r#"
+CREATE TABLE images (
+    id       INTEGER PRIMARY KEY,
+    show_id  INTEGER REFERENCES shows(id) ON DELETE CASCADE,
+    item_id  INTEGER REFERENCES items(id) ON DELETE CASCADE,
+    season   INTEGER,
+    kind     TEXT NOT NULL,      -- 'poster' | 'backdrop' | 'logo' | 'banner' | 'thumb'
+    source   TEXT NOT NULL,      -- 'local' (next to the media) | a provider, e.g. 'tmdb'
+    path     TEXT NOT NULL,      -- the local file, or the downloaded copy
+    version  TEXT NOT NULL       -- changes with the file; part of image URLs
+);
+CREATE UNIQUE INDEX images_slot ON images(IFNULL(show_id, 0), IFNULL(item_id, 0), IFNULL(season, -1), kind);
+CREATE INDEX images_item ON images(item_id);
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
@@ -195,6 +210,8 @@ pub struct ShowRow {
     pub year: Option<i64>,
     pub plot: Option<String>,
     pub ids: String,
+    /// `{"poster": "12?v=abc", ...}`, see `api::library::Images`.
+    pub images: Option<String>,
     pub episodes: i64,
     /// Episodes the caller has played.
     pub played_episodes: i64,
@@ -219,6 +236,8 @@ pub struct ItemRow {
     pub probe_error: Option<String>,
     pub library_id: Option<i64>,
     pub series_title: Option<String>,
+    pub images: Option<String>,
+    pub series_images: Option<String>,
 }
 
 impl ItemRow {
@@ -232,7 +251,7 @@ impl ItemRow {
 
 macro_rules! item_cols {
     () => {
-        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error, library_id, (SELECT title FROM shows WHERE shows.id = items.show_id) AS series_title"
+        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error, library_id, (SELECT title FROM shows WHERE shows.id = items.show_id) AS series_title, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.item_id = items.id) AS images, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = items.show_id AND images.season IS NULL) AS series_images"
     };
 }
 pub(crate) use item_cols;
@@ -377,7 +396,7 @@ pub async fn list_series(
 ) -> Result<(Vec<ShowRow>, i64)> {
     let pat = like(&p.q);
     let rows = sqlx::query_as(concat!(
-        "SELECT s.id, s.title, s.year, s.plot, s.ids, COUNT(i.id) AS episodes,
+        "SELECT s.id, s.title, s.year, s.plot, s.ids, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = s.id AND images.season IS NULL) AS images, COUNT(i.id) AS episodes,
          SUM(EXISTS(SELECT 1 FROM user_item_state u WHERE u.item_id = i.id AND u.user_id = ? AND u.played)) AS played_episodes
          FROM shows s JOIN items i ON i.show_id = s.id
          WHERE (? IS NULL OR s.title LIKE ? ESCAPE '\\')",
@@ -409,7 +428,7 @@ pub async fn list_series(
 
 pub async fn series(pool: &SqlitePool, id: i64, a: Access) -> Result<Option<ShowRow>> {
     Ok(sqlx::query_as(concat!(
-        "SELECT s.id, s.title, s.year, s.plot, s.ids, COUNT(i.id) AS episodes,
+        "SELECT s.id, s.title, s.year, s.plot, s.ids, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = s.id AND images.season IS NULL) AS images, COUNT(i.id) AS episodes,
          SUM(EXISTS(SELECT 1 FROM user_item_state u WHERE u.item_id = i.id AND u.user_id = ? AND u.played)) AS played_episodes
          FROM shows s JOIN items i ON i.show_id = s.id WHERE s.id = ?",
         visible!("s."),
