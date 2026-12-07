@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Svala</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#262a33; --text:#e7e9ee; --dim:#8b93a3; --accent:#6aa8ff; --ok:#5fd38d; --warn:#f2b84b; --bad:#ff7a7a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:24px; padding:14px 24px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+  header h1 { font-size:20px; margin:0; letter-spacing:.5px; }
+  header nav a { color:var(--dim); text-decoration:none; margin-right:16px; }
+  header nav a.active { color:var(--text); }
+  header input { margin-left:auto; background:var(--panel); border:1px solid var(--line); color:var(--text); padding:7px 12px; border-radius:8px; width:240px; }
+  main { padding:24px; max-width:1300px; margin:0 auto; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:14px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; cursor:pointer; transition:border-color .15s; }
+  .card:hover { border-color:var(--accent); }
+  .card .t { font-weight:600; }
+  .card .m { color:var(--dim); font-size:13px; margin-top:4px; }
+  h2 { margin:0 0 6px; } .sub { color:var(--dim); margin-bottom:18px; max-width:800px; }
+  h3 { margin:22px 0 10px; color:var(--dim); font-weight:500; font-size:14px; text-transform:uppercase; letter-spacing:1px; }
+  .ep { display:flex; gap:14px; padding:10px 12px; border-radius:8px; cursor:pointer; align-items:baseline; }
+  .ep:hover { background:var(--panel); }
+  .ep .n { color:var(--dim); width:42px; flex:none; font-variant-numeric:tabular-nums; }
+  .ep .meta { color:var(--dim); font-size:13px; margin-left:auto; white-space:nowrap; }
+  .player { display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:20px; }
+  @media (max-width: 1000px) { .player { grid-template-columns:1fr; } }
+  video { width:100%; background:#000; border-radius:10px; max-height:72vh; }
+  .scrub { display:flex; gap:10px; align-items:center; margin-top:8px; color:var(--dim); font-variant-numeric:tabular-nums; font-size:13px; }
+  .scrub input { flex:1; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .panel label { display:block; color:var(--dim); font-size:12px; text-transform:uppercase; letter-spacing:1px; margin:14px 0 6px; }
+  .panel select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px; }
+  .mode { display:inline-block; padding:3px 10px; border-radius:999px; font-weight:600; font-size:13px; }
+  .mode.direct_play { background:#1d3b2a; color:var(--ok); } .mode.remux { background:#1d2f45; color:var(--accent); }
+  .mode.audio_transcode { background:#3d331b; color:var(--warn); } .mode.full_transcode { background:#45201f; color:var(--bad); }
+  .reasons { margin:10px 0 0; padding-left:18px; color:var(--dim); font-size:13px; } .reasons li { margin:4px 0; }
+  .note { color:var(--warn); font-size:12px; margin-top:6px; }
+  .back { color:var(--accent); cursor:pointer; display:inline-block; margin-bottom:14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Svala</h1>
+  <nav><a href="#/shows" id="nav-shows">TV</a><a href="#/movies" id="nav-movies">Movies</a></nav>
+  <input id="filter" placeholder="Filter…" autocomplete="off">
+</header>
+<main id="app"></main>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTime = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60; return (h ? h + ':' + String(m).padStart(2,'0') : m) + ':' + String(x).padStart(2,'0'); };
+const api = async (url, opts) => { const r = await fetch(url, opts); if (!r.ok) throw new Error(await r.text()); return r.json(); };
+
+// ---- What can this browser play? Reported to the server, which decides and explains.
+function detectCaps() {
+  const v = document.createElement('video');
+  const can = t => v.canPlayType(t) !== '' || (window.MediaSource && MediaSource.isTypeSupported(t));
+  const pick = obj => Object.entries(obj).filter(([, t]) => can(t)).map(([k]) => k);
+  const ua = navigator.userAgent;
+  const name = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'this browser';
+  return {
+    name,
+    containers: pick({ mp4: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', mov: 'video/quicktime' }),
+    video: pick({
+      h264: 'video/mp4; codecs="avc1.640028"', h264_10bit: 'video/mp4; codecs="avc1.6e0028"',
+      hevc: 'video/mp4; codecs="hvc1.1.6.L120.90"', hevc_10bit: 'video/mp4; codecs="hvc1.2.4.L120.90"',
+      vp9: 'video/webm; codecs="vp09.00.10.08"', av1: 'video/mp4; codecs="av01.0.08M.08"', mpeg4: 'video/mp4; codecs="mp4v.20.9"',
+    }),
+    audio: pick({
+      aac: 'audio/mp4; codecs="mp4a.40.2"', mp3: 'audio/mpeg', opus: 'audio/mp4; codecs="opus"', flac: 'audio/mp4; codecs="flac"',
+      vorbis: 'audio/webm; codecs="vorbis"', ac3: 'audio/mp4; codecs="ac-3"', eac3: 'audio/mp4; codecs="ec-3"', dts: 'audio/mp4; codecs="dtsc"',
+    }),
+    audio_track_switching: false,
+  };
+}
+const CAPS = detectCaps();
+
+// ---- Views
+let filterFn = () => true;
+$('#filter').addEventListener('input', e => { const q = e.target.value.toLowerCase(); filterFn = t => t.toLowerCase().includes(q); route(); });
+
+async function viewShows() {
+  const shows = (await api('/api/shows')).filter(s => filterFn(s.title));
+  $('#app').innerHTML = `<div class="grid">${shows.map(s => `
+    <div class="card" onclick="location.hash='#/show/${s.id}'"><div class="t">${esc(s.title)}</div>
+    <div class="m">${s.year ?? ''} · ${s.episodes} episodes</div></div>`).join('')}</div>`;
+}
+
+async function viewMovies() {
+  const movies = (await api('/api/movies')).filter(m => filterFn(m.title));
+  $('#app').innerHTML = `<div class="grid">${movies.map(m => `
+    <div class="card" onclick="location.hash='#/play/${m.id}'"><div class="t">${esc(m.title)}</div>
+    <div class="m">${m.year ?? ''} ${m.video ? '· ' + esc(m.video) : ''} ${m.duration ? '· ' + fmtTime(m.duration) : ''}</div></div>`).join('')}</div>`;
+}
+
+async function viewShow(id) {
+  const [shows, eps] = await Promise.all([api('/api/shows'), api(`/api/shows/${id}/episodes`)]);
+  const show = shows.find(s => s.id == id) || { title: '' };
+  const seasons = new Map();
+  for (const e of eps) { const k = e.season ?? '?'; if (!seasons.has(k)) seasons.set(k, []); seasons.get(k).push(e); }
+  $('#app').innerHTML = `<span class="back" onclick="location.hash='#/shows'">← TV</span>
+    <h2>${esc(show.title)}</h2><div class="sub">${esc(show.plot ?? '')}</div>
+    ${[...seasons].map(([s, list]) => `<h3>${s === '?' ? 'Unsorted' : 'Season ' + s}</h3>` + list.map(e => `
+      <div class="ep" onclick="location.hash='#/play/${e.id}'">
+        <span class="n">${e.episode != null ? 'E' + String(e.episode).padStart(2, '0') : ''}</span>
+        <span>${esc(e.title)}</span>
+        <span class="meta">${e.error ? '⚠ probe failed' : (esc(e.video ?? '') + ' · ' + fmtTime(e.duration))}</span>
+      </div>`).join('')).join('')}`;
+}
+
+// ---- Player
+const P = { id: null, res: null, offset: 0, subKey: '' };
+
+async function viewPlay(id, audio, startAt = 0) {
+  P.id = id;
+  P.res = await api(`/api/items/${id}/plan`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ caps: CAPS, audio: audio ?? null }) });
+  const r = P.res, p = r.plan;
+  if (!$('#video')) {
+    $('#app').innerHTML = `<span class="back" onclick="history.back()">← Back</span>
+      <div class="player"><div><video id="video" controls autoplay playsinline></video>
+        <div class="scrub" id="scrub" hidden><span id="cur">0:00</span><input type="range" id="seek" min="0" step="1"><span id="dur"></span></div>
+        <h2 id="ptitle" style="margin-top:16px"></h2><div class="sub" id="pplot"></div></div>
+      <div class="panel" id="info"></div></div>`;
+    const v = $('#video');
+    v.addEventListener('timeupdate', () => { if (!$('#seek').matches(':active')) $('#seek').value = P.offset + v.currentTime; $('#cur').textContent = fmtTime(P.offset + v.currentTime); });
+    $('#seek').addEventListener('change', e => loadAt(+e.target.value));
+  }
+  $('#ptitle').textContent = (r.item.season != null ? `S${r.item.season}E${r.item.episode} · ` : '') + r.item.title;
+  $('#pplot').textContent = r.item.plot ?? '';
+  $('#scrub').hidden = !r.restart_to_seek;
+  $('#seek').max = Math.floor(r.duration || 0); $('#dur').textContent = fmtTime(r.duration);
+  $('#info').innerHTML = `
+    <span class="mode ${p.mode}">${esc(p.reasons[0].split(':')[0])}</span>
+    <ul class="reasons">${p.reasons.slice(1).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    <label>Audio</label><select id="audio">${r.audio_tracks.map(t => `<option value="${t.index}" ${t.index === p.audio_index ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>
+    <label>Subtitles</label><select id="subs"><option value="">Off</option>${r.subtitles.map(s => `<option value="${s.key}" ${s.url ? '' : 'disabled'} ${s.key === P.subKey ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>
+    ${r.subtitles.filter(s => s.note).length ? `<div class="note">${esc(r.subtitles.find(s => s.note).note)}</div>` : ''}
+    <label>Client</label><div style="color:var(--dim);font-size:13px">${esc(CAPS.name)}: ${esc(CAPS.video.join(', '))} · ${esc(CAPS.audio.join(', '))}</div>
+    <div style="color:var(--dim);font-size:12px;margin-top:8px">${esc(r.item.file_name)}</div>`;
+  $('#audio').addEventListener('change', e => viewPlay(id, +e.target.value, currentPos()));
+  $('#subs').addEventListener('change', e => setSubs(e.target.value));
+  loadAt(startAt);
+  setSubs(P.subKey);
+}
+
+const currentPos = () => P.offset + ($('#video')?.currentTime || 0);
+
+function loadAt(t) {
+  const v = $('#video'), r = P.res;
+  if (r.restart_to_seek) { P.offset = t; v.src = r.url + '&t=' + t.toFixed(1); }
+  else { P.offset = 0; if (!v.src.endsWith(r.url)) v.src = r.url; v.currentTime = t; }
+  shiftCues();
+}
+
+// Subtitles are served with timestamps from the start of the file; shift them when a stream starts at an offset.
+function shiftCues() {
+  const track = $('#video track')?.track; if (!track?.cues) return;
+  for (const c of track.cues) {
+    if (c._s === undefined) { c._s = c.startTime; c._e = c.endTime; }
+    c.startTime = Math.max(0, c._s - P.offset); c.endTime = Math.max(0, c._e - P.offset);
+  }
+}
+
+function setSubs(key) {
+  P.subKey = key;
+  const v = $('#video');
+  v.querySelectorAll('track').forEach(t => t.remove());
+  const s = P.res.subtitles.find(x => x.key === key);
+  if (!s?.url) return;
+  const t = document.createElement('track');
+  Object.assign(t, { kind: 'subtitles', label: s.label, srclang: s.language || 'und', src: s.url, default: true });
+  t.addEventListener('load', () => { t.track.mode = 'showing'; shiftCues(); });
+  v.appendChild(t);
+  t.track.mode = 'showing';
+}
+
+// ---- Router
+async function route() {
+  const [, view, id] = location.hash.split('/');
+  $('#nav-shows').classList.toggle('active', view !== 'movies');
+  $('#nav-movies').classList.toggle('active', view === 'movies');
+  try {
+    if (view === 'show') await viewShow(id);
+    else if (view === 'play') { P.subKey = ''; $('#app').innerHTML = ''; await viewPlay(+id); }
+    else if (view === 'movies') await viewMovies();
+    else await viewShows();
+  } catch (e) { $('#app').innerHTML = `<div class="note">${esc(e.message)}</div>`; }
+}
+addEventListener('hashchange', route);
+route();
+</script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+mod api;
+mod db;
+mod names;
+mod nfo;
+mod plan;
+mod probe;
+mod report;
+mod scan;
+mod stream;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use tracing_subscriber::EnvFilter;
+
+#[derive(Parser)]
+#[command(name = "svala", version, about = "Svala media server (spike)")]
+struct Cli {
+    /// SQLite database file.
+    #[arg(long, global = true, default_value = "svala.db")]
+    db: PathBuf,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Scan library folders (incremental: unchanged files are skipped).
+    Scan {
+        /// TV library roots (one folder per show).
+        #[arg(long)]
+        tv: Vec<PathBuf>,
+        /// Movie library roots.
+        #[arg(long)]
+        movies: Vec<PathBuf>,
+        /// Concurrent ffprobe processes.
+        #[arg(long, default_value_t = 4)]
+        concurrency: usize,
+    },
+    /// Run the HTTP server.
+    Serve {
+        #[arg(long, default_value = "0.0.0.0:8580")]
+        listen: SocketAddr,
+        /// Max concurrent full (video) transcodes.
+        #[arg(long, default_value_t = 2)]
+        max_transcodes: usize,
+        /// Max concurrent remux / audio-only sessions.
+        #[arg(long, default_value_t = 8)]
+        max_remux: usize,
+    },
+    /// Dry-run: how would a client profile (chrome, android-tv) play the library?
+    Report {
+        #[arg(default_value = "chrome")]
+        profile: String,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()))
+        .init();
+    let cli = Cli::parse();
+    let pool = db::open(&cli.db).await?;
+
+    match cli.cmd {
+        Cmd::Scan { tv, movies, concurrency } => {
+            let roots = tv.into_iter().map(|p| (p, scan::LibKind::Tv)).chain(movies.into_iter().map(|p| (p, scan::LibKind::Movies)));
+            for (root, kind) in roots {
+                let t = std::time::Instant::now();
+                let s = scan::scan(&pool, &root, kind, concurrency).await.with_context(|| format!("scanning {}", root.display()))?;
+                println!(
+                    "{}: {} files, {} unchanged, {} probed ({} errors), {} removed in {:.1?}",
+                    root.display(), s.files, s.unchanged, s.probed, s.errors, s.removed, t.elapsed()
+                );
+            }
+        }
+        Cmd::Serve { listen, max_transcodes, max_remux } => {
+            let state = api::AppState {
+                pool,
+                limits: stream::Limits::new(max_transcodes, max_remux),
+                subs: stream::SubCache::default(),
+            };
+            let app = api::router(state).layer(tower_http::trace::TraceLayer::new_for_http());
+            let listener = tokio::net::TcpListener::bind(listen).await?;
+            tracing::info!(%listen, "listening");
+            axum::serve(listener, app).await?;
+        }
+        Cmd::Report { profile } => {
+            let caps = plan::builtin_profile(&profile).with_context(|| format!("unknown profile {profile} (try chrome, android-tv)"))?;
+            report::build(&pool, &caps).await?.print();
+        }
+    }
+    Ok(())
+}

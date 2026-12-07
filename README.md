@@ -20,6 +20,21 @@ A self-hosted media server written in Rust, with native web and Android / Androi
 
 Movies and TV series. Music, books and live TV are out of scope for now.
 
+## Trying the spike
+
+Requires Rust (stable) and `ffmpeg`/`ffprobe` on the PATH.
+
+```sh
+cargo build --release
+# Scan (incremental; re-run any time)
+./target/release/svala-server scan --tv /path/to/TV --movies /path/to/Movies
+# Dry-run: how would a client play the library, and why?
+./target/release/svala-server report chrome
+./target/release/svala-server report android-tv
+# Serve the API and a minimal web player
+./target/release/svala-server serve --listen 0.0.0.0:8580
+```
+
 ## Licence
 
 [AGPL-3.0-or-later](LICENSE).
