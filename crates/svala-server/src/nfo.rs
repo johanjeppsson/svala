@@ -42,7 +42,10 @@ pub fn parse(text: &str) -> Option<Nfo> {
 
 fn from_doc(doc: &roxmltree::Document) -> Nfo {
     let root = doc.root_element();
-    let mut nfo = Nfo { root: root.tag_name().name().to_owned(), ..Default::default() };
+    let mut nfo = Nfo {
+        root: root.tag_name().name().to_owned(),
+        ..Default::default()
+    };
     for child in root.children().filter(|n| n.is_element()) {
         let text = child.text().map(str::trim).filter(|t| !t.is_empty());
         let Some(text) = text else { continue };
@@ -56,17 +59,26 @@ fn from_doc(doc: &roxmltree::Document) -> Nfo {
             "season" => nfo.season = text.parse().ok(),
             "episode" => nfo.episode = text.parse().ok(),
             "uniqueid" => {
-                let kind = child.attribute("type").unwrap_or("unknown").to_ascii_lowercase();
+                let kind = child
+                    .attribute("type")
+                    .unwrap_or("unknown")
+                    .to_ascii_lowercase();
                 nfo.ids.entry(kind).or_insert_with(|| text.to_owned());
             }
             "imdbid" | "imdb_id" => {
-                nfo.ids.entry("imdb".into()).or_insert_with(|| text.to_owned());
+                nfo.ids
+                    .entry("imdb".into())
+                    .or_insert_with(|| text.to_owned());
             }
             "tmdbid" => {
-                nfo.ids.entry("tmdb".into()).or_insert_with(|| text.to_owned());
+                nfo.ids
+                    .entry("tmdb".into())
+                    .or_insert_with(|| text.to_owned());
             }
             "tvdbid" => {
-                nfo.ids.entry("tvdb".into()).or_insert_with(|| text.to_owned());
+                nfo.ids
+                    .entry("tvdb".into())
+                    .or_insert_with(|| text.to_owned());
             }
             _ => {}
         }

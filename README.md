@@ -4,7 +4,7 @@ A self-hosted media server written in Rust, with native web and Android / Androi
 
 *Svala* is Swedish for swallow — small, fast and agile.
 
-> **Status:** early design. Nothing usable yet. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+> **Status:** early spike (milestone 0). Not ready for daily use. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Goals
 
@@ -34,6 +34,16 @@ cargo build --release
 # Serve the API and a minimal web player
 ./target/release/svala-server serve --listen 0.0.0.0:8580
 ```
+
+## Development
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+SVALA_REQUIRE_FFMPEG=1 cargo test --all-targets   # end-to-end tests need ffmpeg with libx264
+```
+
+CI runs the same checks on every pull request; PRs merge automatically once CI passes.
 
 ## Licence
 

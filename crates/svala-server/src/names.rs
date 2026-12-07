@@ -25,7 +25,10 @@ pub fn season_episode(name: &str) -> Option<(i64, i64)> {
 pub fn title_year(raw: &str) -> (String, Option<i64>) {
     let mut s = raw.to_owned();
     // Strip bracketed ids like [imdbid-tt123] or [tag].
-    s = Regex::new(r"\[[^\]]*\]").unwrap().replace_all(&s, " ").into_owned();
+    s = Regex::new(r"\[[^\]]*\]")
+        .unwrap()
+        .replace_all(&s, " ")
+        .into_owned();
     let mut cut = s.len();
     for re in [&*SXE, &*SEASON_ONLY, &*NOISE] {
         if let Some(m) = re.find(&s) {
@@ -48,7 +51,14 @@ pub fn title_year(raw: &str) -> (String, Option<i64>) {
         .join(" ")
         .trim_matches(|c: char| c == '-' || c == '(' || c.is_whitespace())
         .to_owned();
-    (if title.is_empty() { raw.to_owned() } else { title }, year)
+    (
+        if title.is_empty() {
+            raw.to_owned()
+        } else {
+            title
+        },
+        year,
+    )
 }
 
 #[cfg(test)]
@@ -65,11 +75,23 @@ mod tests {
 
     #[test]
     fn titles() {
-        assert_eq!(title_year("Made Up Show (2021)"), ("Made Up Show".into(), Some(2021)));
-        assert_eq!(title_year("Fake.Series.Name.S01.720p.BluRay.X264-GROUP[tag]"), ("Fake Series Name".into(), None));
+        assert_eq!(
+            title_year("Made Up Show (2021)"),
+            ("Made Up Show".into(), Some(2021))
+        );
+        assert_eq!(
+            title_year("Fake.Series.Name.S01.720p.BluRay.X264-GROUP[tag]"),
+            ("Fake Series Name".into(), None)
+        );
         assert_eq!(title_year("1999 (2020)"), ("1999".into(), Some(2020)));
-        assert_eq!(title_year("1999.2020.1080p.BluRay.H264.AAC-GROUP"), ("1999".into(), Some(2020)));
-        assert_eq!(title_year("Some Film (2012) [imdbid-tt0000002]"), ("Some Film".into(), Some(2012)));
+        assert_eq!(
+            title_year("1999.2020.1080p.BluRay.H264.AAC-GROUP"),
+            ("1999".into(), Some(2020))
+        );
+        assert_eq!(
+            title_year("Some Film (2012) [imdbid-tt0000002]"),
+            ("Some Film".into(), Some(2012))
+        );
         assert_eq!(title_year("Plainname"), ("Plainname".into(), None));
     }
 }

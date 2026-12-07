@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS items (
     probe_error TEXT
 );
 CREATE INDEX IF NOT EXISTS items_show ON items(show_id, season, episode);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL      -- JSON
+);
 "#;
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
@@ -45,7 +49,10 @@ pub async fn open(path: &Path) -> Result<SqlitePool> {
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true);
-    let pool = SqlitePoolOptions::new().max_connections(8).connect_with(opts).await?;
+    let pool = SqlitePoolOptions::new()
+        .max_connections(8)
+        .connect_with(opts)
+        .await?;
     sqlx::raw_sql(SCHEMA).execute(&pool).await?;
     Ok(pool)
 }
@@ -73,6 +80,7 @@ pub struct ItemRow {
     pub ids: String,
     pub path: String,
     pub size: i64,
+    pub mtime: i64,
     pub media: Option<String>,
     pub sidecars: String,
     pub probe_error: Option<String>,
@@ -89,7 +97,7 @@ impl ItemRow {
 
 macro_rules! item_cols {
     () => {
-        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, media, sidecars, probe_error"
+        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error"
     };
 }
 
@@ -162,15 +170,27 @@ pub async fn upsert_item(pool: &SqlitePool, it: &NewItem<'_>) -> Result<()> {
 }
 
 /// (path → (size, mtime)) for everything under a root, to skip unchanged files.
-pub async fn known_files(pool: &SqlitePool, root: &str) -> Result<std::collections::HashMap<String, (i64, i64)>> {
-    let rows = sqlx::query("SELECT path, size, mtime FROM items WHERE path LIKE ? || '%' AND probe_error IS NULL")
-        .bind(root)
-        .fetch_all(pool)
-        .await?;
-    Ok(rows.into_iter().map(|r| (r.get(0), (r.get(1), r.get(2)))).collect())
+pub async fn known_files(
+    pool: &SqlitePool,
+    root: &str,
+) -> Result<std::collections::HashMap<String, (i64, i64)>> {
+    let rows = sqlx::query(
+        "SELECT path, size, mtime FROM items WHERE path LIKE ? || '%' AND probe_error IS NULL",
+    )
+    .bind(root)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.get(0), (r.get(1), r.get(2))))
+        .collect())
 }
 
-pub async fn delete_missing(pool: &SqlitePool, root: &str, seen: &std::collections::HashSet<String>) -> Result<u64> {
+pub async fn delete_missing(
+    pool: &SqlitePool,
+    root: &str,
+    seen: &std::collections::HashSet<String>,
+) -> Result<u64> {
     let rows = sqlx::query("SELECT id, path FROM items WHERE path LIKE ? || '%'")
         .bind(root)
         .fetch_all(pool)
@@ -179,7 +199,10 @@ pub async fn delete_missing(pool: &SqlitePool, root: &str, seen: &std::collectio
     for r in rows {
         let path: String = r.get(1);
         if !seen.contains(&path) {
-            sqlx::query("DELETE FROM items WHERE id = ?").bind(r.get::<i64, _>(0)).execute(pool).await?;
+            sqlx::query("DELETE FROM items WHERE id = ?")
+                .bind(r.get::<i64, _>(0))
+                .execute(pool)
+                .await?;
             n += 1;
         }
     }
@@ -199,25 +222,59 @@ pub async fn shows(pool: &SqlitePool) -> Result<Vec<ShowRow>> {
 }
 
 pub async fn episodes(pool: &SqlitePool, show_id: i64) -> Result<Vec<ItemRow>> {
-    Ok(sqlx::query_as(concat!("SELECT ", item_cols!(), " FROM items WHERE show_id = ? ORDER BY season IS NULL, season, episode, title"))
+    Ok(sqlx::query_as(concat!(
+        "SELECT ",
+        item_cols!(),
+        " FROM items WHERE show_id = ? ORDER BY season IS NULL, season, episode, title"
+    ))
     .bind(show_id)
     .fetch_all(pool)
     .await?)
 }
 
 pub async fn movies(pool: &SqlitePool) -> Result<Vec<ItemRow>> {
-    Ok(sqlx::query_as(concat!("SELECT ", item_cols!(), " FROM items WHERE kind = 'movie' ORDER BY title COLLATE NOCASE"))
+    Ok(sqlx::query_as(concat!(
+        "SELECT ",
+        item_cols!(),
+        " FROM items WHERE kind = 'movie' ORDER BY title COLLATE NOCASE"
+    ))
     .fetch_all(pool)
     .await?)
 }
 
 pub async fn item(pool: &SqlitePool, id: i64) -> Result<Option<ItemRow>> {
-    Ok(sqlx::query_as(concat!("SELECT ", item_cols!(), " FROM items WHERE id = ?"))
-        .bind(id)
+    Ok(
+        sqlx::query_as(concat!("SELECT ", item_cols!(), " FROM items WHERE id = ?"))
+            .bind(id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+pub async fn get_setting<T: serde::de::DeserializeOwned>(
+    pool: &SqlitePool,
+    key: &str,
+) -> Result<Option<T>> {
+    let v: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+        .bind(key)
         .fetch_optional(pool)
-        .await?)
+        .await?;
+    Ok(v.and_then(|v| serde_json::from_str(&v).ok()))
+}
+
+pub async fn set_setting<T: Serialize>(pool: &SqlitePool, key: &str, value: &T) -> Result<()> {
+    sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(key)
+        .bind(serde_json::to_string(value)?)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 pub async fn all_items(pool: &SqlitePool) -> Result<Vec<ItemRow>> {
-    Ok(sqlx::query_as(concat!("SELECT ", item_cols!(), " FROM items")).fetch_all(pool).await?)
+    Ok(
+        sqlx::query_as(concat!("SELECT ", item_cols!(), " FROM items"))
+            .fetch_all(pool)
+            .await?,
+    )
 }

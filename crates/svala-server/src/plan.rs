@@ -74,12 +74,20 @@ fn describe_audio(a: &AudioStream) -> String {
         8 => "7.1".to_owned(),
         n => format!("{n}ch"),
     };
-    let lang = a.language.as_deref().map(|l| format!(" [{l}]")).unwrap_or_default();
+    let lang = a
+        .language
+        .as_deref()
+        .map(|l| format!(" [{l}]"))
+        .unwrap_or_default();
     format!("{} {ch}{lang}", pretty_codec(&a.codec))
 }
 
 pub fn default_audio(media: &MediaInfo) -> Option<&AudioStream> {
-    media.audio.iter().find(|a| a.default).or(media.audio.first())
+    media
+        .audio
+        .iter()
+        .find(|a| a.default)
+        .or(media.audio.first())
 }
 
 pub fn plan(media: &MediaInfo, caps: &ClientCaps, audio_index: Option<u32>) -> Plan {
@@ -94,15 +102,30 @@ pub fn plan(media: &MediaInfo, caps: &ClientCaps, audio_index: Option<u32>) -> P
             let name = format!(
                 "{}{} {}p",
                 pretty_codec(&v.codec),
-                if v.bit_depth() > 8 { format!(" {}-bit", v.bit_depth()) } else { String::new() },
+                if v.bit_depth() > 8 {
+                    format!(" {}-bit", v.bit_depth())
+                } else {
+                    String::new()
+                },
                 v.height
             );
             if has(&caps.video, &key) {
-                reasons.push(format!("Video {name}: supported by {}, copied as-is.", caps.name));
+                reasons.push(format!(
+                    "Video {name}: supported by {}, copied as-is.",
+                    caps.name
+                ));
                 true
             } else {
-                let depth = if v.bit_depth() > 8 { format!(" {}-bit", v.bit_depth()) } else { String::new() };
-                let why = format!("Video {}{depth} is not supported by {}", pretty_codec(&v.codec), caps.name);
+                let depth = if v.bit_depth() > 8 {
+                    format!(" {}-bit", v.bit_depth())
+                } else {
+                    String::new()
+                };
+                let why = format!(
+                    "Video {}{depth} is not supported by {}",
+                    pretty_codec(&v.codec),
+                    caps.name
+                );
                 reasons.push(format!("{why} → re-encoding to H.264."));
                 causes.push((Mode::FullTranscode, why));
                 false
@@ -127,9 +150,21 @@ pub fn plan(media: &MediaInfo, caps: &ClientCaps, audio_index: Option<u32>) -> P
             reasons.push(format!("Audio {desc}: supported, copied as-is."));
         } else {
             audio_ok = false;
-            let ch = match a.channels { 1 => "mono".into(), 2 => "stereo".into(), 6 => "5.1".into(), 8 => "7.1".into(), n => format!("{n}ch") };
-            let why = format!("Audio {} {ch} is not supported by {}", pretty_codec(&a.codec), caps.name);
-            reasons.push(format!("{why} → converting audio to AAC stereo; video untouched."));
+            let ch = match a.channels {
+                1 => "mono".into(),
+                2 => "stereo".into(),
+                6 => "5.1".into(),
+                8 => "7.1".into(),
+                n => format!("{n}ch"),
+            };
+            let why = format!(
+                "Audio {} {ch} is not supported by {}",
+                pretty_codec(&a.codec),
+                caps.name
+            );
+            reasons.push(format!(
+                "{why} → converting audio to AAC stereo; video untouched."
+            ));
             causes.push((Mode::AudioTranscode, why));
         }
         if !caps.audio_track_switching && default.map(|d| d.index) != Some(a.index) {
@@ -145,9 +180,16 @@ pub fn plan(media: &MediaInfo, caps: &ClientCaps, audio_index: Option<u32>) -> P
     // --- Container
     let container_ok = has(&caps.containers, &media.container);
     if container_ok {
-        reasons.push(format!("Container {}: supported.", media.container.to_uppercase()));
+        reasons.push(format!(
+            "Container {}: supported.",
+            media.container.to_uppercase()
+        ));
     } else {
-        let why = format!("Container {} is not supported by {}", media.container.to_uppercase(), caps.name);
+        let why = format!(
+            "Container {} is not supported by {}",
+            media.container.to_uppercase(),
+            caps.name
+        );
         reasons.push(format!("{why} → repackaging into MP4 without re-encoding."));
         causes.push((Mode::Remux, why));
     }
@@ -224,28 +266,53 @@ mod tests {
         MediaInfo {
             container: container.into(),
             duration: Some(100.0),
-            video: Some(VideoStream { index: 0, codec: vcodec.into(), pix_fmt: Some(pix.into()), width: 1920, height: 1080 }),
-            audio: vec![AudioStream { index: 1, codec: acodec.into(), channels: 6, language: None, title: None, default: true }],
+            video: Some(VideoStream {
+                index: 0,
+                codec: vcodec.into(),
+                pix_fmt: Some(pix.into()),
+                width: 1920,
+                height: 1080,
+            }),
+            audio: vec![AudioStream {
+                index: 1,
+                codec: acodec.into(),
+                channels: 6,
+                language: None,
+                title: None,
+                default: true,
+            }],
             subtitles: vec![],
         }
     }
 
     #[test]
     fn direct_play() {
-        let p = plan(&media("mp4", "h264", "yuv420p", "aac"), &builtin_profile("chrome").unwrap(), None);
+        let p = plan(
+            &media("mp4", "h264", "yuv420p", "aac"),
+            &builtin_profile("chrome").unwrap(),
+            None,
+        );
         assert_eq!(p.mode, Mode::DirectPlay);
     }
 
     #[test]
     fn mkv_is_remuxed() {
-        let p = plan(&media("mkv", "h264", "yuv420p", "aac"), &builtin_profile("chrome").unwrap(), None);
+        let p = plan(
+            &media("mkv", "h264", "yuv420p", "aac"),
+            &builtin_profile("chrome").unwrap(),
+            None,
+        );
         assert_eq!(p.mode, Mode::Remux);
         assert!(p.cause.contains("Container MKV"));
     }
 
     #[test]
     fn eac3_only_transcodes_audio() {
-        let p = plan(&media("mkv", "h264", "yuv420p", "eac3"), &builtin_profile("chrome").unwrap(), None);
+        let p = plan(
+            &media("mkv", "h264", "yuv420p", "eac3"),
+            &builtin_profile("chrome").unwrap(),
+            None,
+        );
         assert_eq!(p.mode, Mode::AudioTranscode);
         assert!(p.video_copy && !p.audio_copy);
         assert!(p.cause.contains("E-AC-3 5.1"));
@@ -254,14 +321,27 @@ mod tests {
     #[test]
     fn hevc10_full_transcode_in_chrome_direct_on_tv() {
         let m = media("mkv", "hevc", "yuv420p10le", "eac3");
-        assert_eq!(plan(&m, &builtin_profile("chrome").unwrap(), None).mode, Mode::FullTranscode);
-        assert_eq!(plan(&m, &builtin_profile("android-tv").unwrap(), None).mode, Mode::DirectPlay);
+        assert_eq!(
+            plan(&m, &builtin_profile("chrome").unwrap(), None).mode,
+            Mode::FullTranscode
+        );
+        assert_eq!(
+            plan(&m, &builtin_profile("android-tv").unwrap(), None).mode,
+            Mode::DirectPlay
+        );
     }
 
     #[test]
     fn non_default_audio_track_needs_remux_in_browser() {
         let mut m = media("mp4", "h264", "yuv420p", "aac");
-        m.audio.push(AudioStream { index: 2, codec: "aac".into(), channels: 2, language: Some("swe".into()), title: None, default: false });
+        m.audio.push(AudioStream {
+            index: 2,
+            codec: "aac".into(),
+            channels: 2,
+            language: Some("swe".into()),
+            title: None,
+            default: false,
+        });
         let p = plan(&m, &builtin_profile("chrome").unwrap(), Some(2));
         assert_eq!(p.mode, Mode::Remux);
         assert_eq!(p.audio_index, Some(2));
@@ -271,7 +351,13 @@ mod tests {
     fn xvid_avi() {
         let m = media("avi", "mpeg4", "yuv420p", "mp3");
         // Android TV decodes MPEG-4 Part 2 but not the AVI container → remux into MP4.
-        assert_eq!(plan(&m, &builtin_profile("android-tv").unwrap(), None).mode, Mode::Remux);
-        assert_eq!(plan(&m, &builtin_profile("chrome").unwrap(), None).mode, Mode::FullTranscode);
+        assert_eq!(
+            plan(&m, &builtin_profile("android-tv").unwrap(), None).mode,
+            Mode::Remux
+        );
+        assert_eq!(
+            plan(&m, &builtin_profile("chrome").unwrap(), None).mode,
+            Mode::FullTranscode
+        );
     }
 }

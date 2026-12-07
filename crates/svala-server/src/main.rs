@@ -1,12 +1,4 @@
-mod api;
-mod db;
-mod names;
-mod nfo;
-mod plan;
-mod probe;
-mod report;
-mod scan;
-mod stream;
+use svala_server::{api, db, plan, report, scan, stream, subs};
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -49,6 +41,9 @@ enum Cmd {
         /// Max concurrent remux / audio-only sessions.
         #[arg(long, default_value_t = 8)]
         max_remux: usize,
+        /// Where extracted subtitles etc. are cached.
+        #[arg(long, default_value = "cache")]
+        cache_dir: PathBuf,
     },
     /// Dry-run: how would a client profile (chrome, android-tv) play the library?
     Report {
@@ -60,28 +55,58 @@ enum Cmd {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()),
+        )
         .init();
     let cli = Cli::parse();
     let pool = db::open(&cli.db).await?;
 
     match cli.cmd {
-        Cmd::Scan { tv, movies, concurrency } => {
-            let roots = tv.into_iter().map(|p| (p, scan::LibKind::Tv)).chain(movies.into_iter().map(|p| (p, scan::LibKind::Movies)));
+        Cmd::Scan {
+            tv,
+            movies,
+            concurrency,
+        } => {
+            let roots = tv
+                .into_iter()
+                .map(|p| (p, scan::LibKind::Tv))
+                .chain(movies.into_iter().map(|p| (p, scan::LibKind::Movies)));
             for (root, kind) in roots {
                 let t = std::time::Instant::now();
-                let s = scan::scan(&pool, &root, kind, concurrency).await.with_context(|| format!("scanning {}", root.display()))?;
+                let s = scan::scan(&pool, &root, kind, concurrency)
+                    .await
+                    .with_context(|| format!("scanning {}", root.display()))?;
                 println!(
                     "{}: {} files, {} unchanged, {} probed ({} errors), {} removed in {:.1?}",
-                    root.display(), s.files, s.unchanged, s.probed, s.errors, s.removed, t.elapsed()
+                    root.display(),
+                    s.files,
+                    s.unchanged,
+                    s.probed,
+                    s.errors,
+                    s.removed,
+                    t.elapsed()
                 );
             }
         }
-        Cmd::Serve { listen, max_transcodes, max_remux } => {
+        Cmd::Serve {
+            listen,
+            max_transcodes,
+            max_remux,
+            cache_dir,
+        } => {
+            let limits = stream::Limits::new(max_transcodes, max_remux);
+            let subs = std::sync::Arc::new(subs::SubStore::new(cache_dir.join("subs")));
+            let enabled = db::get_setting::<bool>(&pool, subs::SETTING_BACKGROUND)
+                .await?
+                .unwrap_or(true);
+            subs.set_background_enabled(enabled);
+            tokio::spawn(subs::run_worker(subs.clone(), pool.clone(), limits.clone()));
             let state = api::AppState {
                 pool,
-                limits: stream::Limits::new(max_transcodes, max_remux),
-                subs: stream::SubCache::default(),
+                limits,
+                sidecars: stream::SidecarCache::default(),
+                subs,
             };
             let app = api::router(state).layer(tower_http::trace::TraceLayer::new_for_http());
             let listener = tokio::net::TcpListener::bind(listen).await?;
@@ -89,7 +114,8 @@ async fn main() -> Result<()> {
             axum::serve(listener, app).await?;
         }
         Cmd::Report { profile } => {
-            let caps = plan::builtin_profile(&profile).with_context(|| format!("unknown profile {profile} (try chrome, android-tv)"))?;
+            let caps = plan::builtin_profile(&profile)
+                .with_context(|| format!("unknown profile {profile} (try chrome, android-tv)"))?;
             report::build(&pool, &caps).await?.print();
         }
     }

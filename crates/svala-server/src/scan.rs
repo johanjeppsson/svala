@@ -36,9 +36,20 @@ pub struct Stats {
     pub removed: u64,
 }
 
-const VIDEO_EXT: &[&str] = &["mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "wmv", "mpg", "mpeg"];
+const VIDEO_EXT: &[&str] = &[
+    "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "wmv", "mpg", "mpeg",
+];
 const SUB_EXT: &[&str] = &["srt", "ass", "ssa", "vtt"];
-const SKIP_DIRS: &[&str] = &["@eadir", "#recycle", "extras", "featurettes", "behind the scenes", "trailers", "samples", "sample"];
+const SKIP_DIRS: &[&str] = &[
+    "@eadir",
+    "#recycle",
+    "extras",
+    "featurettes",
+    "behind the scenes",
+    "trailers",
+    "samples",
+    "sample",
+];
 
 struct Found {
     path: PathBuf,
@@ -52,20 +63,42 @@ fn walk(root: &Path) -> Vec<Found> {
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy().to_lowercase();
-            !(e.file_type().is_dir() && e.depth() > 0 && (name.starts_with('.') || SKIP_DIRS.contains(&name.as_str())))
+            !(e.file_type().is_dir()
+                && e.depth() > 0
+                && (name.starts_with('.') || SKIP_DIRS.contains(&name.as_str())))
         })
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .filter(|e| {
             let p = e.path();
-            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
-            let stem = p.file_stem().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
-            VIDEO_EXT.contains(&ext.as_str()) && !stem.ends_with("-trailer") && !stem.ends_with("-sample") && stem != "sample"
+            let ext = p
+                .extension()
+                .and_then(|x| x.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let stem = p
+                .file_stem()
+                .and_then(|x| x.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            VIDEO_EXT.contains(&ext.as_str())
+                && !stem.ends_with("-trailer")
+                && !stem.ends_with("-sample")
+                && stem != "sample"
         })
         .filter_map(|e| {
             let md = e.metadata().ok()?;
-            let mtime = md.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
-            Some(Found { path: e.into_path(), size: md.len() as i64, mtime })
+            let mtime = md
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_secs() as i64;
+            Some(Found {
+                path: e.into_path(),
+                size: md.len() as i64,
+                mtime,
+            })
         })
         .collect()
 }
@@ -87,15 +120,22 @@ fn lang_code(token: &str) -> Option<String> {
 }
 
 pub fn sidecars_for(video: &Path) -> Vec<Sidecar> {
-    let (Some(dir), Some(stem)) = (video.parent(), video.file_stem().and_then(|s| s.to_str())) else {
+    let (Some(dir), Some(stem)) = (video.parent(), video.file_stem().and_then(|s| s.to_str()))
+    else {
         return vec![];
     };
-    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return vec![];
+    };
     let mut out = vec![];
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        let Some(rest) = name.strip_prefix(stem) else { continue };
-        let Some((middle, ext)) = rest.rsplit_once('.') else { continue };
+        let Some(rest) = name.strip_prefix(stem) else {
+            continue;
+        };
+        let Some((middle, ext)) = rest.rsplit_once('.') else {
+            continue;
+        };
         let ext = ext.to_ascii_lowercase();
         if !SUB_EXT.contains(&ext.as_str()) || !(middle.is_empty() || middle.starts_with('.')) {
             continue;
@@ -127,13 +167,21 @@ fn show_folder(root: &Path, file: &Path) -> PathBuf {
     }
 }
 
-async fn ensure_show(pool: &SqlitePool, folder: &Path, cache: &mut HashMap<PathBuf, i64>) -> Result<i64> {
+async fn ensure_show(
+    pool: &SqlitePool,
+    folder: &Path,
+    cache: &mut HashMap<PathBuf, i64>,
+) -> Result<i64> {
     if let Some(id) = cache.get(folder) {
         return Ok(*id);
     }
     let folder_owned = folder.to_owned();
-    let n = tokio::task::spawn_blocking(move || nfo::read(&folder_owned.join("tvshow.nfo"))).await?;
-    let raw = folder.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let n =
+        tokio::task::spawn_blocking(move || nfo::read(&folder_owned.join("tvshow.nfo"))).await?;
+    let raw = folder
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let (ftitle, fyear) = names::title_year(&raw);
     let n = n.unwrap_or_default();
     let id = db::upsert_show(
@@ -149,15 +197,26 @@ async fn ensure_show(pool: &SqlitePool, folder: &Path, cache: &mut HashMap<PathB
     Ok(id)
 }
 
-pub async fn scan(pool: &SqlitePool, root: &Path, kind: LibKind, concurrency: usize) -> Result<Stats> {
+pub async fn scan(
+    pool: &SqlitePool,
+    root: &Path,
+    kind: LibKind,
+    concurrency: usize,
+) -> Result<Stats> {
     let root = root.canonicalize()?;
     let root_str = format!("{}/", root.display());
     info!(root = %root.display(), ?kind, "walking");
     let walk_root = root.clone();
     let found = tokio::task::spawn_blocking(move || walk(&walk_root)).await?;
     let known = db::known_files(pool, &root_str).await?;
-    let mut stats = Stats { files: found.len(), ..Default::default() };
-    let seen: HashSet<String> = found.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
+    let mut stats = Stats {
+        files: found.len(),
+        ..Default::default()
+    };
+    let seen: HashSet<String> = found
+        .iter()
+        .map(|f| f.path.to_string_lossy().into_owned())
+        .collect();
 
     let todo: Vec<Found> = found
         .into_iter()
@@ -173,7 +232,9 @@ pub async fn scan(pool: &SqlitePool, root: &Path, kind: LibKind, concurrency: us
             let p = f.path.clone();
             let (episode_nfo, movie_nfo, sidecars) = tokio::task::spawn_blocking(move || {
                 let own = nfo::read(&p.with_extension("nfo"));
-                let movie = own.clone().or_else(|| p.parent().and_then(|d| nfo::read(&d.join("movie.nfo"))));
+                let movie = own
+                    .clone()
+                    .or_else(|| p.parent().and_then(|d| nfo::read(&d.join("movie.nfo"))));
                 (own, movie, sidecars_for(&p))
             })
             .await
@@ -186,7 +247,7 @@ pub async fn scan(pool: &SqlitePool, root: &Path, kind: LibKind, concurrency: us
     let mut done = 0usize;
     while let Some((f, media, episode_nfo, movie_nfo, sidecars)) = results.next().await {
         done += 1;
-        if done % 100 == 0 {
+        if done.is_multiple_of(100) {
             info!(done, "progress");
         }
         let path = f.path.to_string_lossy().into_owned();
@@ -199,12 +260,17 @@ pub async fn scan(pool: &SqlitePool, root: &Path, kind: LibKind, concurrency: us
             }
         };
         stats.probed += 1;
-        let stem = f.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let stem = f
+            .path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let sidecars = serde_json::to_string(&sidecars)?;
 
         match kind {
             LibKind::Tv => {
-                let show_id = ensure_show(pool, &show_folder(&root, &f.path), &mut show_cache).await?;
+                let show_id =
+                    ensure_show(pool, &show_folder(&root, &f.path), &mut show_cache).await?;
                 let n = episode_nfo.unwrap_or_default();
                 let se = names::season_episode(&stem);
                 db::upsert_item(
@@ -271,13 +337,26 @@ mod tests {
     fn sidecar_detection() {
         let dir = std::env::temp_dir().join(format!("svala-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for f in ["Ep.S01E01.mkv", "Ep.S01E01.srt", "Ep.S01E01.sv.srt", "Ep.S01E01.en.forced.ass", "Ep.S01E01x.srt", "Ep.S01E01.nfo"] {
+        for f in [
+            "Ep.S01E01.mkv",
+            "Ep.S01E01.srt",
+            "Ep.S01E01.sv.srt",
+            "Ep.S01E01.en.forced.ass",
+            "Ep.S01E01x.srt",
+            "Ep.S01E01.nfo",
+        ] {
             std::fs::write(dir.join(f), b"").unwrap();
         }
         let s = sidecars_for(&dir.join("Ep.S01E01.mkv"));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(s.len(), 3);
-        assert!(s.iter().any(|x| x.language.as_deref() == Some("sv") && x.format == "srt"));
-        assert!(s.iter().any(|x| x.language.as_deref() == Some("en") && x.forced && x.format == "ass"));
+        assert!(
+            s.iter()
+                .any(|x| x.language.as_deref() == Some("sv") && x.format == "srt")
+        );
+        assert!(
+            s.iter()
+                .any(|x| x.language.as_deref() == Some("en") && x.forced && x.format == "ass")
+        );
     }
 }
