@@ -25,8 +25,11 @@ its other devices.
   characters) in addition to their profile lock.
 
 An admin's everyday session (signed in from the picker) is not trusted for admin actions. Those need
-the session to be **elevated** by entering the password, which lasts 15 minutes. Signing in with the
-password directly gives an elevated session. This means a kid who finds a parent's TV session still
+the session to be **elevated** by entering the password. Signing in with the password directly gives
+an elevated session. Elevation ends after **15 minutes without admin activity** (each admin request
+extends it), or, if the admin ticks "remember on this device" (`remember_unlock`), lasts **30 days**
+on that session or until sign-out. Remembering is off by default and shouldn't be used on shared
+devices such as the living-room TV. This means a kid who finds a parent's TV session still
 can't change settings or users.
 
 Invariants: there is always at least one admin (deleting or demoting the last one is a 409), and

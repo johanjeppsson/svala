@@ -3312,6 +3312,10 @@
         "properties": {
           "password": {
             "type": "string"
+          },
+          "remember_unlock": {
+            "type": "boolean",
+            "description": "Keep admin actions unlocked on this device for 30 days (or until sign-out) instead of\nuntil 15 minutes of not using them. Default false: shared devices like TVs shouldn't."
           }
         },
         "additionalProperties": false
@@ -3798,7 +3802,8 @@
         "type": "object",
         "description": "The signed-in user and session state.",
         "required": [
-          "user"
+          "user",
+          "unlock_remembered"
         ],
         "properties": {
           "elevated_until": {
@@ -3806,7 +3811,11 @@
               "string",
               "null"
             ],
-            "description": "Admin actions are unlocked until this RFC 3339 timestamp (null if not unlocked)."
+            "description": "Admin actions are unlocked until this RFC 3339 timestamp (null if not unlocked). Unless\nremembered, this moves forward while admin actions are used (15-minute idle timeout)."
+          },
+          "unlock_remembered": {
+            "type": "boolean",
+            "description": "Admin actions were unlocked with \"remember on this device\"."
           },
           "user": {
             "$ref": "#/components/schemas/User"
@@ -4461,6 +4470,10 @@
               "null"
             ],
             "description": "Shown in session lists, e.g. \"Living room TV\"."
+          },
+          "remember_unlock": {
+            "type": "boolean",
+            "description": "Only with a password: keep admin actions unlocked on this device for 30 days (or until\nsign-out) instead of until 15 minutes of not using them. Default false."
           },
           "secret": {
             "oneOf": [

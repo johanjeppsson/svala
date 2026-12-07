@@ -66,6 +66,9 @@
   .bar { height:4px; background:var(--line); border-radius:2px; margin-top:10px; overflow:hidden; } .bar > div { height:100%; background:var(--accent); }
   .tick { color:var(--ok); cursor:pointer; width:22px; flex:none; text-align:center; } .tick.off { color:var(--line); }
   .tick:hover { color:var(--accent); }
+  dialog.modal { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:22px; width:min(420px,92vw); }
+  dialog.modal::backdrop { background:rgba(0,0,0,.6); }
+  label.check { display:flex; gap:8px; align-items:center; font-size:14px; color:var(--text); }
   table.users { border-collapse:collapse; width:100%; max-width:760px; } table.users td { padding:8px 10px; border-bottom:1px solid var(--line); }
 </style>
 </head>
@@ -359,8 +362,8 @@ async function showPicker() {
   $('.profile')?.focus();
 }
 
-async function signIn(profile, secret) {
-  await api('/auth/sessions', jsonBody('POST', { user_id: profile.id, secret, device_name: 'Web browser' }));
+async function signIn(profile, secret, rememberUnlock = false) {
+  await api('/auth/sessions', jsonBody('POST', { user_id: profile.id, secret, device_name: 'Web browser', remember_unlock: rememberUnlock }));
   await loadMe(); route();
 }
 
@@ -371,10 +374,11 @@ function unlock(p, mode = p.lock) {
   let entered = [];
   const head = `<div class="center">${avatar(p)}<h2 style="margin-top:10px">${esc(p.name)}</h2>`;
   if (mode === 'password') {
-    $('#app').innerHTML = `${head}<form class="form" id="pwf"><input type="password" name="pw" placeholder="Password" autofocus>
+    $('#app').innerHTML = `${head}<form class="form" id="pwf"><input type="password" name="pw" placeholder="Password" autocomplete="current-password" autofocus>
+      <label class="check"><input type="checkbox" name="remember"> Keep admin actions unlocked on this device (30 days)</label>
       <div class="err" id="err"></div><button class="btn">Sign in</button></form>${back}</div>`;
-    $('#pwf').addEventListener('submit', e => { e.preventDefault();
-      signIn(p, { kind: 'password', value: new FormData(e.target).get('pw') }).catch(x => $('#err').textContent = x.message); });
+    $('#pwf').addEventListener('submit', e => { e.preventDefault(); const f = new FormData(e.target);
+      signIn(p, { kind: 'password', value: f.get('pw') }, !!f.get('remember')).catch(x => $('#err').textContent = x.message); });
   } else {
     const isPin = mode === 'pin';
     const keys = isPin ? ['1','2','3','4','5','6','7','8','9','⌫','0','✓'] : ['','up','','left','⌫','right','','down','✓'];
@@ -405,14 +409,39 @@ function unlock(p, mode = p.lock) {
   $('#back').addEventListener('click', showPicker);
 }
 
-// Admin password prompt, shown when an admin action needs unlocking. Resolves to true if unlocked.
-async function askPassword() {
-  while (true) {
-    const pw = prompt('Enter your admin password to unlock admin actions (15 minutes):');
-    if (pw === null) return false;
-    try { await api('/auth/sessions/current/elevate', jsonBody('POST', { password: pw }), true); await loadMe(); return true; }
-    catch (x) { alert(x.message); if (x.code !== 'invalid_credentials') return false; }
-  }
+// Admin password dialog, shown when an admin action needs unlocking. Resolves to true if unlocked.
+function askPassword() {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'modal';
+    d.innerHTML = `<form class="form" method="dialog">
+      <h3 style="margin:0">Unlock admin actions</h3>
+      <div class="status" style="margin:0">Enter the admin password for ${esc(ME?.user.name ?? '')}.</div>
+      <input type="password" name="pw" autocomplete="current-password" required autofocus>
+      <label class="check"><input type="checkbox" name="remember"> Remember on this device (30 days)</label>
+      <div class="status" style="margin:0">Otherwise it locks again after 15 minutes without admin activity.
+        Don't tick this on shared devices like the TV.</div>
+      <div class="err"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn ghost" type="button" value="cancel">Cancel</button><button class="btn">Unlock</button></div></form>`;
+    document.body.appendChild(d);
+    const done = ok => { d.close(); d.remove(); resolve(ok); };
+    d.querySelector('[value=cancel]').addEventListener('click', () => done(false));
+    d.addEventListener('cancel', e => { e.preventDefault(); done(false); });
+    d.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      try {
+        await api('/auth/sessions/current/elevate', jsonBody('POST', { password: f.get('pw'), remember_unlock: !!f.get('remember') }), true);
+        await loadMe(); done(true);
+      } catch (x) {
+        d.querySelector('.err').textContent = x.message;
+        if (x.code !== 'invalid_credentials' && x.code !== 'too_many_attempts') done(false);
+        d.querySelector('[name=pw]').select();
+      }
+    });
+    d.showModal();
+  });
 }
 
 async function loadMe() {

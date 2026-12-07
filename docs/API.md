@@ -116,7 +116,8 @@ See [design/users.md](design/users.md) for the model. In short:
   without handling the token.
 - Sessions last 90 days and are extended while in use. `DELETE /auth/sessions/current` signs out.
 - Admin endpoints (`/users`, `/system/*` except `info`) also need the session to be *elevated*:
-  `POST /auth/sessions/current/elevate` with the admin password unlocks them for 15 minutes.
+  `POST /auth/sessions/current/elevate` with the admin password unlocks them until 15 minutes
+  without admin activity, or for 30 days with `remember_unlock: true`.
   Otherwise they answer 403 `elevation_required`, so clients can prompt and retry.
 - Everything except `/system/info`, `/openapi.json`, `/setup`, `/auth/profiles` and
   `POST /auth/sessions` requires a session. The OpenAPI spec marks this per operation, and CI checks it.
