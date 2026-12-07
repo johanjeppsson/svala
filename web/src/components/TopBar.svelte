@@ -43,6 +43,7 @@
               Admin actions unlocked{session.me.unlock_remembered ? ' on this device' : ''}
             </div>
           {/if}
+          <a href="/devices" role="menuitem" onclick={() => (menuOpen = false)}>Your devices</a>
           <button class="link" role="menuitem" onclick={switchProfile}>Switch profile</button>
         </div>
       {/if}

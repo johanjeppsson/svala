@@ -21,6 +21,8 @@ const PLAYING_WITHIN_SECS: i64 = 30;
 #[derive(Debug, Clone)]
 pub struct Session {
     pub id: u64,
+    /// The sign-in session (device) watching.
+    pub session_id: i64,
     pub user_id: i64,
     pub user_name: String,
     pub avatar_color: String,
@@ -121,6 +123,7 @@ impl Activity {
         let e = entries.entry(key).or_insert_with(|| Entry {
             s: Session {
                 id,
+                session_id: v.session_id,
                 user_id: v.user_id,
                 user_name: v.user_name.to_owned(),
                 avatar_color: v.avatar_color.to_owned(),

@@ -1,5 +1,6 @@
 <script lang="ts">
   import Avatar from '../../components/Avatar.svelte';
+  import DeviceList from '../../components/DeviceList.svelte';
   import LockEditor from '../../components/LockEditor.svelte';
   import Modal from '../../components/Modal.svelte';
   import { api, client, errorMessage, type S } from '../../lib/api/client';
@@ -179,6 +180,13 @@
         <div class="hstack">{lockLabel[editing?.lock ?? 'none']} <button type="button" class="link" onclick={() => (changeLock = true)}>Change</button></div>
       {/if}
     </div>
+
+    {#if editing}
+      <div class="field">
+        Signed-in devices
+        {#key editing.id}<DeviceList userId={editing.id} compact />{/key}
+      </div>
+    {/if}
 
     <div class="err">{error}</div>
     <div class="hstack">

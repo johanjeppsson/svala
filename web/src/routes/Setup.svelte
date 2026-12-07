@@ -9,7 +9,7 @@
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     try {
-      await api(() => client.POST('/api/v1/setup', { body: { name, password, device_name: 'Web browser' } }));
+      await api(() => client.POST('/api/v1/setup', { body: { name, password } }));
       await boot();
     } catch (x) {
       error = errorMessage(x);

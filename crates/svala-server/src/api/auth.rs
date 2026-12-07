@@ -217,6 +217,25 @@ pub struct ElevateRequest {
     pub remember_unlock: bool,
 }
 
+/// The client description for a request, from its User-Agent.
+fn client(headers: &HeaderMap) -> Option<String> {
+    accounts::describe_user_agent(headers.get(header::USER_AGENT)?.to_str().ok()?)
+}
+
+/// A device name as given, trimmed and capped; blank means none.
+pub fn device_name(name: Option<&str>) -> Option<&str> {
+    let n = name?.trim();
+    if n.is_empty() {
+        return None;
+    }
+    Some(match n.char_indices().nth(MAX_DEVICE_NAME) {
+        Some((i, _)) => &n[..i],
+        None => n,
+    })
+}
+
+pub const MAX_DEVICE_NAME: usize = 60;
+
 pub fn rfc3339(unix: i64) -> String {
     time::OffsetDateTime::from_unix_timestamp(unix)
         .ok()
@@ -301,6 +320,7 @@ pub async fn list_profiles(
 )]
 pub async fn sign_in(
     State(s): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<SignInRequest>,
 ) -> ApiResult<Response> {
     let invalid = || {
@@ -354,8 +374,14 @@ pub async fn sign_in(
         (true, false) => accounts::Unlock::Idle,
         (true, true) => accounts::Unlock::Remembered,
     };
-    let (token, session) =
-        accounts::create_session(&s.pool, user.id, req.device_name.as_deref(), unlock).await?;
+    let (token, session) = accounts::create_session(
+        &s.pool,
+        user.id,
+        device_name(req.device_name.as_deref()),
+        client(&headers).as_deref(),
+        unlock,
+    )
+    .await?;
     tracing::info!(user = user.id, elevated, "signed in");
     session_response(&s, token, &session, &user).await
 }
@@ -478,6 +504,7 @@ pub async fn get_me(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Jso
 )]
 pub async fn setup(
     State(s): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<SetupRequest>,
 ) -> ApiResult<Response> {
     if accounts::user_count(&s.pool).await? > 0 {
@@ -512,7 +539,8 @@ pub async fn setup(
     let (token, session) = accounts::create_session(
         &s.pool,
         id,
-        req.device_name.as_deref(),
+        device_name(req.device_name.as_deref()),
+        client(&headers).as_deref(),
         accounts::Unlock::Idle,
     )
     .await?;
