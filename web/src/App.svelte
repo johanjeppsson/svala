@@ -5,6 +5,7 @@
   import Setup from './routes/Setup.svelte';
   import Picker from './routes/Picker.svelte';
   import Home from './routes/Home.svelte';
+  import Devices from './routes/Devices.svelte';
   import Movies from './routes/Movies.svelte';
   import Series from './routes/Series.svelte';
   import Player from './routes/Player.svelte';
@@ -36,6 +37,8 @@
       <Home />
     {:else if route.path === '/movies'}
       <Movies />
+    {:else if route.path === '/devices'}
+      <Devices />
     {:else if series}
       {#key series.id}<Series id={Number(series.id)} />{/key}
     {:else if play}

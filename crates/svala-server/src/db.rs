@@ -116,6 +116,11 @@ CREATE TABLE jobs (
 );
 CREATE INDEX jobs_library ON jobs(library_id, finished_at);
 "#,
+    // 5: what kind of client a session belongs to (from its User-Agent), for device lists
+    r#"
+ALTER TABLE sessions ADD COLUMN client TEXT;
+CREATE INDEX sessions_user ON sessions(user_id);
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {

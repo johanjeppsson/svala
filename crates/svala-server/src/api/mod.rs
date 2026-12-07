@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod dashboard;
+pub mod devices;
 pub mod error;
 pub mod jobs;
 pub mod libraries;
@@ -16,7 +17,7 @@ pub mod watch;
 use std::sync::Arc;
 
 use axum::Json;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use utoipa::{OpenApi, ToSchema};
@@ -91,6 +92,7 @@ page_type!(ProfilePage, auth::Profile, "A page of sign-in profiles.");
 page_type!(UserPage, users::User, "A page of users.");
 page_type!(LibraryPage, libraries::Library, "A page of libraries.");
 page_type!(JobPage, jobs::Job, "A page of jobs.");
+page_type!(DevicePage, devices::Device, "A page of signed-in devices.");
 
 /// Registers the authentication schemes: a bearer token, or the session cookie set at sign-in.
 struct SecuritySchemes;
@@ -130,6 +132,12 @@ impl utoipa::Modify for SecuritySchemes {
         auth::sign_out,
         auth::elevate,
         auth::get_me,
+        devices::list_my_devices,
+        devices::update_my_device,
+        devices::delete_my_device,
+        devices::list_user_devices,
+        devices::delete_user_device,
+        devices::delete_user_devices,
         users::list_users,
         users::create_user,
         users::get_user,
@@ -207,6 +215,19 @@ pub fn router(state: AppState) -> axum::Router {
         .route("/auth/sessions/current", delete(auth::sign_out))
         .route("/auth/sessions/current/elevate", post(auth::elevate))
         .route("/me", get(auth::get_me))
+        .route("/me/devices", get(devices::list_my_devices))
+        .route(
+            "/me/devices/{id}",
+            patch(devices::update_my_device).delete(devices::delete_my_device),
+        )
+        .route(
+            "/users/{id}/devices",
+            get(devices::list_user_devices).delete(devices::delete_user_devices),
+        )
+        .route(
+            "/users/{id}/devices/{device_id}",
+            delete(devices::delete_user_device),
+        )
         .route("/users", get(users::list_users).post(users::create_user))
         .route(
             "/users/{id}",

@@ -21,7 +21,7 @@
     try {
       await api(() =>
         client.POST('/api/v1/auth/sessions', {
-          body: { user_id: chosen!.id, secret, device_name: 'Web browser', remember_unlock: rememberUnlock },
+          body: { user_id: chosen!.id, secret, remember_unlock: rememberUnlock },
         }),
       );
       await refreshMe();

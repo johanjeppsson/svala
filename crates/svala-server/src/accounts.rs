@@ -290,6 +290,8 @@ pub struct SessionRow {
     pub id: i64,
     pub user_id: i64,
     pub device_name: Option<String>,
+    /// e.g. "Firefox on Linux", from the User-Agent at sign-in.
+    pub client: Option<String>,
     pub created_at: i64,
     pub last_seen_at: i64,
     pub expires_at: i64,
@@ -307,18 +309,20 @@ pub async fn create_session(
     pool: &SqlitePool,
     user_id: i64,
     device_name: Option<&str>,
+    client: Option<&str>,
     unlock: Unlock,
 ) -> Result<(String, SessionRow)> {
     let token = new_token();
     let t = now();
     let row = sqlx::query_as(
-        "INSERT INTO sessions (user_id, token_hash, device_name, created_at, last_seen_at, expires_at, elevated_until)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         RETURNING id, user_id, device_name, created_at, last_seen_at, expires_at, elevated_until",
+        "INSERT INTO sessions (user_id, token_hash, device_name, client, created_at, last_seen_at, expires_at, elevated_until)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         RETURNING id, user_id, device_name, client, created_at, last_seen_at, expires_at, elevated_until",
     )
     .bind(user_id)
     .bind(token_hash(&token))
     .bind(device_name)
+    .bind(client)
     .bind(t)
     .bind(t)
     .bind(t + SESSION_TTL_SECS)
@@ -336,7 +340,7 @@ pub async fn session_by_token(
 ) -> Result<Option<(SessionRow, UserRow)>> {
     let t = now();
     let Some(mut session): Option<SessionRow> = sqlx::query_as(
-        "SELECT id, user_id, device_name, created_at, last_seen_at, expires_at, elevated_until
+        "SELECT id, user_id, device_name, client, created_at, last_seen_at, expires_at, elevated_until
          FROM sessions WHERE token_hash = ? AND expires_at > ?",
     )
     .bind(token_hash(token))
@@ -400,6 +404,91 @@ pub async fn delete_session(pool: &SqlitePool, session_id: i64) -> Result<()> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// A user's live sessions, most recently used first. Also clears out their expired ones.
+pub async fn user_sessions(pool: &SqlitePool, user_id: i64) -> Result<Vec<SessionRow>> {
+    let t = now();
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?")
+        .bind(user_id)
+        .bind(t)
+        .execute(pool)
+        .await?;
+    Ok(sqlx::query_as(
+        "SELECT id, user_id, device_name, client, created_at, last_seen_at, expires_at, elevated_until
+         FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC, id DESC",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// One of a user's live sessions.
+pub async fn user_session(pool: &SqlitePool, user_id: i64, id: i64) -> Result<Option<SessionRow>> {
+    Ok(sqlx::query_as(
+        "SELECT id, user_id, device_name, client, created_at, last_seen_at, expires_at, elevated_until
+         FROM sessions WHERE user_id = ? AND id = ? AND expires_at > ?",
+    )
+    .bind(user_id)
+    .bind(id)
+    .bind(now())
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn rename_session(pool: &SqlitePool, id: i64, device_name: Option<&str>) -> Result<()> {
+    sqlx::query("UPDATE sessions SET device_name = ? WHERE id = ?")
+        .bind(device_name)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// A short description of a client from its User-Agent, e.g. "Firefox on Linux". None if it says
+/// nothing recognisable.
+pub fn describe_user_agent(ua: &str) -> Option<String> {
+    let has = |s: &str| ua.contains(s);
+    let app = if has("Svala") {
+        Some("Svala app")
+    } else if has("Edg/") {
+        Some("Edge")
+    } else if has("OPR/") {
+        Some("Opera")
+    } else if has("Firefox/") {
+        Some("Firefox")
+    } else if has("Chrome/") || has("CriOS/") {
+        Some("Chrome")
+    } else if has("Safari/") {
+        Some("Safari")
+    } else {
+        None
+    };
+    let os = if has("Android") {
+        Some(if has(" TV") || has("AFT") || has("BRAVIA") {
+            "Android TV"
+        } else {
+            "Android"
+        })
+    } else if has("iPhone") || has("iPad") {
+        Some("iOS")
+    } else if has("Windows") {
+        Some("Windows")
+    } else if has("Mac OS X") || has("Macintosh") {
+        Some("macOS")
+    } else if has("CrOS") {
+        Some("ChromeOS")
+    } else if has("Linux") {
+        Some("Linux")
+    } else {
+        None
+    };
+    match (app, os) {
+        (Some(a), Some(o)) => Some(format!("{a} on {o}")),
+        (Some(a), None) => Some(a.to_owned()),
+        (None, Some(o)) => Some(o.to_owned()),
+        (None, None) => None,
+    }
 }
 
 /// Sign out everywhere else (e.g. after a lock or password change).
@@ -480,5 +569,48 @@ mod tests {
         assert!(g.check(2).is_ok());
         g.succeeded(1);
         assert!(g.check(1).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod ua_tests {
+    use super::describe_user_agent as d;
+
+    #[test]
+    fn user_agents_are_described() {
+        let cases = [
+            (
+                "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+                "Firefox on Linux",
+            ),
+            (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+                "Chrome on Windows",
+            ),
+            (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0",
+                "Edge on Windows",
+            ),
+            (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+                "Safari on macOS",
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+                "Safari on iOS",
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
+                "Chrome on Android",
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 12; BRAVIA 4K UR3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Chrome on Android TV",
+            ),
+        ];
+        for (ua, want) in cases {
+            assert_eq!(d(ua).as_deref(), Some(want), "{ua}");
+        }
+        assert_eq!(d("curl/8.5.0"), None);
     }
 }
