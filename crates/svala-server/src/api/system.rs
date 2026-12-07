@@ -7,7 +7,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::AppState;
 use super::auth::AdminUser;
-use super::error::{ApiError, ApiResult, Problem};
+use super::error::{ApiError, ApiResult, ErrorCode, Problem};
 use crate::plan::{self, Mode};
 use crate::{db, report, subs};
 
@@ -54,6 +54,10 @@ pub struct Settings {
     /// names come from file and folder names only (and, once identified, from the metadata
     /// provider). Applies immediately, without a rescan.
     pub use_nfo_metadata: bool,
+    /// Whether a TMDB access token is set. The token itself is never returned.
+    pub tmdb_token_set: bool,
+    /// Language for titles and plots from TMDB, e.g. `en-US` or `sv-SE`.
+    pub metadata_language: String,
 }
 
 /// Partial settings update: only fields present are changed.
@@ -68,6 +72,11 @@ pub struct SettingsPatch {
     /// 1–64.
     pub max_remux: Option<u32>,
     pub use_nfo_metadata: Option<bool>,
+    /// TMDB "API Read Access Token" (from themoviedb.org → Settings → API). Checked with TMDB
+    /// before saving; an empty string removes it. Setting one starts identifying all libraries.
+    pub tmdb_token: Option<String>,
+    /// e.g. `en-US`. Changing it re-fetches metadata for everything identified.
+    pub metadata_language: Option<String>,
 }
 
 /// Get server settings.
@@ -90,6 +99,12 @@ pub async fn get_settings(
         max_transcodes: s.limits.transcode.max() as u32,
         max_remux: s.limits.remux.max() as u32,
         use_nfo_metadata: db::use_nfo(&s.pool).await?,
+        tmdb_token_set: db::get_setting::<String>(&s.pool, crate::identify::SETTING_TOKEN)
+            .await?
+            .is_some_and(|t| !t.is_empty()),
+        metadata_language: db::get_setting(&s.pool, crate::identify::SETTING_LANGUAGE)
+            .await?
+            .unwrap_or_else(|| crate::identify::DEFAULT_LANGUAGE.into()),
     }))
 }
 
@@ -136,6 +151,55 @@ pub async fn patch_settings(
         return Err(ApiError::bad_request(format!(
             "max_remux must be 1–{MAX_REMUX_LIMIT}."
         )));
+    }
+    let language_ok = |l: &str| {
+        let b = l.as_bytes();
+        (b.len() == 2 || b.len() == 5 && b[2] == b'-' && b[3..].iter().all(u8::is_ascii_uppercase))
+            && b[..2].iter().all(u8::is_ascii_lowercase)
+    };
+    if let Some(l) = &patch.metadata_language
+        && !language_ok(l)
+    {
+        return Err(ApiError::bad_request(
+            "metadata_language must look like `en` or `en-US`.",
+        ));
+    }
+    use crate::identify::{SETTING_LANGUAGE, SETTING_TOKEN};
+    let mut identify_all = None;
+    if let Some(token) = patch.tmdb_token.as_deref().map(str::trim) {
+        if token.is_empty() {
+            db::set_setting(&s.pool, SETTING_TOKEN, &"").await?;
+            tracing::info!("TMDB access token removed");
+        } else {
+            let c = crate::tmdb::Client::new(s.jobs.identify.endpoints.clone(), token, "en-US")
+                .map_err(|e| ApiError::bad_request(e.to_string()))?;
+            c.check().await.map_err(|e| match e {
+                crate::tmdb::Error::BadToken => ApiError::new(
+                    ErrorCode::InvalidToken,
+                    "TMDB rejected this access token. Use the \"API Read Access Token\", not the API key.",
+                ),
+                e => ApiError::new(ErrorCode::ProviderUnavailable, format!("Couldn't check the token: {e}")),
+            })?;
+            db::set_setting(&s.pool, SETTING_TOKEN, &token).await?;
+            tracing::info!("TMDB access token set");
+            identify_all = Some(false);
+        }
+    }
+    if let Some(l) = &patch.metadata_language {
+        let old: Option<String> = db::get_setting(&s.pool, SETTING_LANGUAGE).await?;
+        if old.as_deref().unwrap_or(crate::identify::DEFAULT_LANGUAGE) != l {
+            db::set_setting(&s.pool, SETTING_LANGUAGE, l).await?;
+            identify_all = Some(true);
+        }
+    }
+    if let Some(refresh) = identify_all
+        && crate::identify::client(&s.pool, &s.jobs.identify)
+            .await?
+            .is_some()
+    {
+        for lib in db::libraries(&s.pool, db::Access::ALL).await? {
+            s.jobs.enqueue_identify(lib.id, "manual", refresh).await?;
+        }
     }
     if let Some(n) = patch.max_transcodes {
         db::set_setting(&s.pool, SETTING_MAX_TRANSCODES, &n).await?;

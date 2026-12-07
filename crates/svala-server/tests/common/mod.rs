@@ -152,13 +152,22 @@ pub const ADMIN_PASSWORD: &str = "correct horse battery";
 
 /// Router over `env`, with the first admin created via `POST /setup`.
 pub async fn app(env: &Env, background_subs: bool) -> App {
+    app_with(env, background_subs, Default::default()).await
+}
+
+/// Like `app`, with identification reaching TMDB (or a stand-in) as configured.
+pub async fn app_with(
+    env: &Env,
+    background_subs: bool,
+    identify: svala_server::identify::Config,
+) -> App {
     let store = Arc::new(subs::SubStore::new(env.root.join("cache/subs")));
     store.set_background_enabled(background_subs);
     let router = api::router(api::AppState::new(
         env.pool.clone(),
         stream::Limits::new(1, 2),
         store,
-        svala_server::jobs::JobRunner::start(env.pool.clone())
+        svala_server::jobs::JobRunner::start_with(env.pool.clone(), identify)
             .await
             .unwrap(),
     ));

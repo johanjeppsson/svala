@@ -48,6 +48,12 @@ pub enum ErrorCode {
     ElevationRequired,
     /// Too many wrong sign-in attempts; wait and retry (429).
     TooManyAttempts,
+    /// Needs a metadata provider (TMDB) access token, and none is set (409).
+    ProviderNotConfigured,
+    /// The metadata provider rejected the access token (502 on use; 400 when saving it).
+    InvalidToken,
+    /// The metadata provider couldn't be reached or failed (502).
+    ProviderUnavailable,
 }
 
 impl ErrorCode {
@@ -64,6 +70,8 @@ impl ErrorCode {
             ErrorCode::InvalidCredentials => StatusCode::UNAUTHORIZED,
             ErrorCode::ElevationRequired => StatusCode::FORBIDDEN,
             ErrorCode::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::ProviderNotConfigured => StatusCode::CONFLICT,
+            ErrorCode::InvalidToken | ErrorCode::ProviderUnavailable => StatusCode::BAD_GATEWAY,
         }
     }
 

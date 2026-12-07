@@ -6,6 +6,7 @@ pub mod auth;
 pub mod dashboard;
 pub mod devices;
 pub mod error;
+pub mod identify;
 pub mod images;
 pub mod jobs;
 pub mod libraries;
@@ -98,6 +99,17 @@ page_type!(UserPage, users::User, "A page of users.");
 page_type!(LibraryPage, libraries::Library, "A page of libraries.");
 page_type!(JobPage, jobs::Job, "A page of jobs.");
 page_type!(DevicePage, devices::Device, "A page of signed-in devices.");
+page_type!(
+    MatchPage,
+    identify::MatchEntry,
+    "A page of series and movies with their matches."
+);
+
+/// Search results from the metadata provider.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CandidateList {
+    pub items: Vec<identify::Candidate>,
+}
 
 /// Registers the authentication schemes: a bearer token, or the session cookie set at sign-in.
 struct SecuritySchemes;
@@ -131,6 +143,19 @@ impl utoipa::Modify for SecuritySchemes {
     // Referenced only from query parameters, which utoipa doesn't collect automatically.
     components(schemas(crate::stream::VideoOut, crate::stream::AudioOut)),
     paths(
+        identify::list_matches,
+        identify::match_summary,
+        identify::identify_library,
+        identify::get_series_match,
+        identify::set_series_match,
+        identify::delete_series_match,
+        identify::identify_series,
+        identify::search_series_candidates,
+        identify::get_movie_match,
+        identify::set_movie_match,
+        identify::delete_movie_match,
+        identify::identify_movie,
+        identify::search_movie_candidates,
         auth::setup,
         auth::list_profiles,
         auth::sign_in,
@@ -196,6 +221,7 @@ impl utoipa::Modify for SecuritySchemes {
         (name = "library", description = "Browse series, episodes and movies"),
         (name = "playback", description = "Decide how to play an item, and fetch media and subtitles"),
         (name = "system", description = "Server information, settings and background jobs"),
+        (name = "identification", description = "Match series and movies to TMDB for titles, plots and artwork; review uncertain matches"),
     )
 )]
 pub struct ApiDoc;
@@ -254,6 +280,37 @@ pub fn router(state: AppState) -> axum::Router {
                 .delete(libraries::delete_library),
         )
         .route("/libraries/{id}/scans", post(libraries::scan_library))
+        .route("/libraries/{id}/identify", post(identify::identify_library))
+        .route("/matches", get(identify::list_matches))
+        .route("/matches/summary", get(identify::match_summary))
+        .route(
+            "/series/{id}/match",
+            get(identify::get_series_match)
+                .put(identify::set_series_match)
+                .delete(identify::delete_series_match),
+        )
+        .route(
+            "/series/{id}/match/identify",
+            post(identify::identify_series),
+        )
+        .route(
+            "/series/{id}/match/candidates",
+            get(identify::search_series_candidates),
+        )
+        .route(
+            "/movies/{id}/match",
+            get(identify::get_movie_match)
+                .put(identify::set_movie_match)
+                .delete(identify::delete_movie_match),
+        )
+        .route(
+            "/movies/{id}/match/identify",
+            post(identify::identify_movie),
+        )
+        .route(
+            "/movies/{id}/match/candidates",
+            get(identify::search_movie_candidates),
+        )
         .route("/system/jobs/{id}", get(jobs::get_job))
         .route("/system/jobs/{id}/cancel", post(jobs::cancel_job))
         .route("/system/background-tasks", get(jobs::background_tasks))

@@ -1,0 +1,1023 @@
+//! Identification: matching shows and movies to TMDB from what the files say, then fetching
+//! their metadata (titles, plots, episode names, artwork).
+//!
+//! Works from file and folder names alone. Provider ids (from names, or NFO files when enabled)
+//! short-cut the search when present. Searches try several title variants; candidates are scored
+//! on name similarity and year, plus how well the episodes on disk fit a show's seasons, or how
+//! the runtime fits a movie's. Confident matches with a clear margin are applied; others wait in
+//! the review queue.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use tracing::{info, warn};
+
+use crate::accounts::now;
+use crate::scan::{Cancelled, ScanCtl};
+use crate::tmdb::{self, Client};
+
+/// A candidate scoring at least this, and `MARGIN` above the next, is applied automatically.
+pub const ACCEPT: f64 = 0.8;
+pub const MARGIN: f64 = 0.08;
+/// Below this nothing is worth suggesting.
+pub const SUGGEST: f64 = 0.45;
+
+/// Settings: TMDB API Read Access Token, and the language for titles and plots.
+pub const SETTING_TOKEN: &str = "tmdb_token";
+pub const SETTING_LANGUAGE: &str = "metadata_language";
+pub const DEFAULT_LANGUAGE: &str = "en-US";
+
+// ---- Matching (pure)
+
+/// Lower case, `&` → "and", apostrophes dropped, other punctuation as spaces, leading "the" dropped.
+pub fn normalize(s: &str) -> String {
+    let s = s
+        .to_lowercase()
+        .replace('&', " and ")
+        .replace(['\'', '’', '`'], "");
+    let words: Vec<&str> = s
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let words = match words.as_slice() {
+        ["the", rest @ ..] if !rest.is_empty() => rest,
+        w => w,
+    };
+    words.join(" ")
+}
+
+/// How alike two titles are, 0–1.
+pub fn similarity(a: &str, b: &str) -> f64 {
+    let (a, b) = (normalize(a), normalize(b));
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    if a == b {
+        return 1.0;
+    }
+    let sorted = |s: &str| {
+        let mut w: Vec<&str> = s.split(' ').collect();
+        w.sort_unstable();
+        w.join(" ")
+    };
+    strsim::normalized_levenshtein(&a, &b)
+        .max(strsim::normalized_levenshtein(&sorted(&a), &sorted(&b)))
+}
+
+/// Search queries to try, best first: the title, without punctuation, then with words dropped
+/// from the end (finds misspelled or abbreviated titles among a broader set of results).
+pub fn query_variants(title: &str) -> Vec<String> {
+    let mut out = vec![title.trim().to_owned()];
+    let plain = normalize(title);
+    out.push(plain.clone());
+    let words: Vec<&str> = plain.split(' ').collect();
+    for drop in 1..=2 {
+        if words.len() > drop && words.len() - drop >= 2 {
+            out.push(words[..words.len() - drop].join(" "));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    out.retain(|q| !q.is_empty() && seen.insert(q.to_lowercase()));
+    out
+}
+
+/// Share of the episodes on disk (specials aside) that exist in these seasons.
+pub fn structure_fit(episodes: &[(i64, i64)], seasons: &[tmdb::SeasonSummary]) -> f64 {
+    let counts: HashMap<i64, i64> = seasons
+        .iter()
+        .map(|s| (s.season_number, s.episode_count))
+        .collect();
+    let relevant: Vec<_> = episodes.iter().filter(|(s, _)| *s > 0).collect();
+    if relevant.is_empty() {
+        return 0.5;
+    }
+    let fits = relevant
+        .iter()
+        .filter(|(s, e)| counts.get(s).is_some_and(|n| e <= n))
+        .count();
+    fits as f64 / relevant.len() as f64
+}
+
+fn year_adjust(local: Option<i64>, theirs: Option<i64>, exact: f64, near: f64, off: f64) -> f64 {
+    match (local, theirs) {
+        (Some(a), Some(b)) if a == b => exact,
+        (Some(a), Some(b)) if (a - b).abs() == 1 => near,
+        (Some(_), _) => off,
+        (None, _) => 0.0,
+    }
+}
+
+/// A possible match, with how well it fits.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Candidate {
+    pub tmdb_id: i64,
+    pub title: String,
+    pub year: Option<i64>,
+    pub overview: Option<String>,
+    /// TMDB image path (e.g. `/abc.jpg`).
+    pub poster_path: Option<String>,
+    pub score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decision {
+    Match(i64, f64),
+    Review,
+    NotFound,
+}
+
+/// Applies the thresholds to candidates sorted best first.
+pub fn decide(sorted: &[Candidate]) -> Decision {
+    match sorted {
+        [] => Decision::NotFound,
+        [best, rest @ ..] => {
+            let margin = best.score - rest.first().map_or(0.0, |c| c.score);
+            if best.score >= ACCEPT && margin >= MARGIN {
+                Decision::Match(best.tmdb_id, best.score)
+            } else if best.score >= SUGGEST {
+                Decision::Review
+            } else {
+                Decision::NotFound
+            }
+        }
+    }
+}
+
+fn sort_candidates(c: &mut Vec<Candidate>) {
+    c.sort_by(|a, b| b.score.total_cmp(&a.score));
+    c.truncate(8);
+}
+
+/// What we know locally about a show.
+#[derive(Debug, Clone)]
+pub struct LocalShow {
+    pub title: String,
+    pub year: Option<i64>,
+    /// (season, episode) of each episode on disk.
+    pub episodes: Vec<(i64, i64)>,
+}
+
+/// What we know locally about a movie.
+#[derive(Debug, Clone)]
+pub struct LocalMovie {
+    pub title: String,
+    pub year: Option<i64>,
+    pub duration_minutes: Option<f64>,
+}
+
+/// Searches TMDB for a show and scores the results.
+pub async fn search_show(c: &Client, local: &LocalShow) -> tmdb::Result<Vec<Candidate>> {
+    let mut results: Vec<(tmdb::TvResult, f64, bool)> = vec![];
+    for (i, q) in query_variants(&local.title).into_iter().enumerate() {
+        for r in c.search_tv(&q, None).await? {
+            if results.iter().any(|(x, _, _)| x.id == r.id) {
+                continue;
+            }
+            let name = similarity(&local.title, &r.name).max(
+                r.original_name
+                    .as_deref()
+                    .map_or(0.0, |o| similarity(&local.title, o)),
+            );
+            let first = i == 0 && results.is_empty();
+            results.push((r, name, first));
+        }
+        if results.iter().any(|(_, n, _)| *n >= 0.95) {
+            break;
+        }
+    }
+    // Name and year narrow it down; the episode structure decides among the best few.
+    results.sort_by(|a, b| b.1.total_cmp(&a.1));
+    results.truncate(10);
+    let mut out = vec![];
+    for (i, (r, name, first)) in results.into_iter().enumerate() {
+        let year = tmdb::year(&r.first_air_date);
+        let structure = if i < 4 && name >= 0.4 {
+            c.tv(r.id)
+                .await
+                .map(|d| structure_fit(&local.episodes, &d.seasons))
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let score = 0.6 * name
+            + 0.3 * structure
+            + year_adjust(local.year, year, 0.1, 0.03, -0.15)
+            + if first { 0.05 } else { 0.0 };
+        out.push(Candidate {
+            tmdb_id: r.id,
+            title: r.name,
+            year,
+            overview: r.overview.filter(|o| !o.is_empty()),
+            poster_path: r.poster_path,
+            score: score.clamp(0.0, 1.0),
+        });
+    }
+    sort_candidates(&mut out);
+    Ok(out)
+}
+
+/// Searches TMDB for a movie and scores the results.
+pub async fn search_movie(c: &Client, local: &LocalMovie) -> tmdb::Result<Vec<Candidate>> {
+    let mut results: Vec<(tmdb::MovieResult, f64, bool)> = vec![];
+    for (i, q) in query_variants(&local.title).into_iter().enumerate() {
+        for r in c.search_movie(&q, None).await? {
+            if results.iter().any(|(x, _, _)| x.id == r.id) {
+                continue;
+            }
+            let name = similarity(&local.title, &r.title).max(
+                r.original_title
+                    .as_deref()
+                    .map_or(0.0, |o| similarity(&local.title, o)),
+            );
+            let first = i == 0 && results.is_empty();
+            results.push((r, name, first));
+        }
+        if results.iter().any(|(_, n, _)| *n >= 0.95) {
+            break;
+        }
+    }
+    results.sort_by(|a, b| b.1.total_cmp(&a.1));
+    results.truncate(10);
+    let mut out = vec![];
+    for (i, (r, name, first)) in results.into_iter().enumerate() {
+        let year = tmdb::year(&r.release_date);
+        // Runtime tells remakes and same-named films apart; only worth a request for the best few.
+        let runtime = match local.duration_minutes {
+            Some(d) if i < 3 && name >= 0.6 => {
+                match c.movie(r.id).await.ok().and_then(|m| m.runtime) {
+                    Some(rt) if rt > 0 => {
+                        let diff = (rt as f64 - d).abs();
+                        if diff <= (d * 0.05).max(5.0) {
+                            0.1
+                        } else if diff > d * 0.2 {
+                            -0.1
+                        } else {
+                            0.0
+                        }
+                    }
+                    _ => 0.0,
+                }
+            }
+            _ => 0.0,
+        };
+        let score = 0.65 * name
+            + year_adjust(local.year, year, 0.2, 0.1, -0.25)
+            + runtime
+            + if first { 0.05 } else { 0.0 };
+        out.push(Candidate {
+            tmdb_id: r.id,
+            title: r.title,
+            year,
+            overview: r.overview.filter(|o| !o.is_empty()),
+            poster_path: r.poster_path,
+            score: score.clamp(0.0, 1.0),
+        });
+    }
+    sort_candidates(&mut out);
+    Ok(out)
+}
+
+/// A show's or movie's TMDB id from provider ids we already have (names, or NFO when enabled).
+pub async fn from_ids(
+    c: &Client,
+    ids: &BTreeMap<String, String>,
+    tv: bool,
+) -> tmdb::Result<Option<i64>> {
+    if let Some(id) = ids.get("tmdb").and_then(|i| i.parse::<i64>().ok()) {
+        let exists = if tv {
+            c.tv(id).await.map(|_| ())
+        } else {
+            c.movie(id).await.map(|_| ())
+        };
+        match exists {
+            Ok(()) => return Ok(Some(id)),
+            Err(tmdb::Error::NotFound) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    for (key, source) in [("imdb", "imdb_id"), ("tvdb", "tvdb_id")] {
+        if let Some(ext) = ids.get(key) {
+            let found = c.find(ext, source).await?;
+            let id = if tv {
+                found.tv_results.first().map(|r| r.id)
+            } else {
+                found.movie_results.first().map(|r| r.id)
+            };
+            if id.is_some() {
+                return Ok(id);
+            }
+        }
+    }
+    Ok(None)
+}
+
+// ---- Applying matches (database)
+
+/// What TMDB says about a show or movie, stored as JSON in `meta`; display values are taken from
+/// it first (see `db::refresh_display`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Meta {
+    pub title: Option<String>,
+    pub original_title: Option<String>,
+    pub overview: Option<String>,
+    pub year: Option<i64>,
+    /// Release or first air date, `YYYY-MM-DD`.
+    pub premiere_date: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    /// TMDB user rating, 0–10.
+    pub rating: Option<f64>,
+    /// Provider ids, e.g. {"tmdb": "1", "imdb": "tt1"}.
+    #[serde(default)]
+    pub ids: BTreeMap<String, String>,
+}
+
+fn nonempty(s: Option<String>) -> Option<String> {
+    s.filter(|x| !x.trim().is_empty())
+}
+
+/// Where downloaded artwork goes, and TMDB's endpoints.
+#[derive(Debug, Clone, Default)]
+pub struct Config {
+    pub endpoints: tmdb::Endpoints,
+    /// None: don't download artwork (tests without a cache).
+    pub artwork_dir: Option<PathBuf>,
+}
+
+/// A TMDB client from the saved settings, or None if no token is set.
+pub async fn client(pool: &SqlitePool, cfg: &Config) -> Result<Option<Client>> {
+    let token: Option<String> = crate::db::get_setting(pool, SETTING_TOKEN).await?;
+    let Some(token) = token.filter(|t| !t.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let lang: String = crate::db::get_setting(pool, SETTING_LANGUAGE)
+        .await?
+        .unwrap_or_else(|| DEFAULT_LANGUAGE.into());
+    Ok(Some(Client::new(cfg.endpoints.clone(), &token, &lang)?))
+}
+
+/// Saves TMDB artwork for a slot that has no local image. Returns quietly on download errors.
+#[allow(clippy::too_many_arguments)]
+async fn save_artwork(
+    pool: &SqlitePool,
+    c: &Client,
+    cfg: &Config,
+    show_id: Option<i64>,
+    item_id: Option<i64>,
+    season: Option<i64>,
+    kind: &str,
+    tmdb_path: Option<&str>,
+    size: &str,
+) -> Result<()> {
+    let (Some(dir), Some(tmdb_path)) = (&cfg.artwork_dir, tmdb_path) else {
+        return Ok(());
+    };
+    let existing: Option<(String, String)> = sqlx::query_as(
+        "SELECT source, version FROM images WHERE show_id IS ? AND item_id IS ? AND season IS ? AND kind = ?",
+    )
+    .bind(show_id)
+    .bind(item_id)
+    .bind(season)
+    .bind(kind)
+    .fetch_optional(pool)
+    .await?;
+    let version = tmdb_path.trim_start_matches('/').replace(['/', '.'], "_");
+    match &existing {
+        Some((source, _)) if source == "local" => return Ok(()),
+        Some((_, v)) if *v == version => return Ok(()),
+        _ => {}
+    }
+    let file = dir.join(tmdb_path.trim_start_matches('/'));
+    if !file.exists() {
+        match c.download(&c.image_url(size, tmdb_path)).await {
+            Ok(bytes) => {
+                tokio::fs::create_dir_all(dir).await?;
+                tokio::fs::write(&file, bytes).await?;
+            }
+            Err(e) => {
+                warn!(path = tmdb_path, error = %e, "artwork download failed");
+                return Ok(());
+            }
+        }
+    }
+    let path = file.to_string_lossy();
+    if existing.is_some() {
+        sqlx::query(
+            "UPDATE images SET source = 'tmdb', path = ?, version = ?
+             WHERE show_id IS ? AND item_id IS ? AND season IS ? AND kind = ?",
+        )
+        .bind(&*path)
+        .bind(&version)
+        .bind(show_id)
+        .bind(item_id)
+        .bind(season)
+        .bind(kind)
+        .execute(pool)
+        .await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO images (show_id, item_id, season, kind, source, path, version) VALUES (?, ?, ?, ?, 'tmdb', ?, ?)",
+        )
+        .bind(show_id)
+        .bind(item_id)
+        .bind(season)
+        .bind(kind)
+        .bind(&*path)
+        .bind(&version)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Fetches a matched show's details and seasons, and stores them on the show and its episodes.
+pub async fn apply_show(
+    pool: &SqlitePool,
+    c: &Client,
+    cfg: &Config,
+    show_id: i64,
+    tmdb_id: i64,
+) -> Result<()> {
+    let d = c.tv(tmdb_id).await?;
+    let mut ids = BTreeMap::from([("tmdb".to_owned(), d.id.to_string())]);
+    if let Some(i) = &d.external_ids.imdb_id {
+        ids.insert("imdb".into(), i.clone());
+    }
+    if let Some(i) = d.external_ids.tvdb_id {
+        ids.insert("tvdb".into(), i.to_string());
+    }
+    let meta = Meta {
+        title: Some(d.name.clone()),
+        original_title: d.original_name.clone(),
+        overview: nonempty(d.overview.clone()),
+        year: tmdb::year(&d.first_air_date),
+        premiere_date: nonempty(d.first_air_date.clone()),
+        genres: d.genres.iter().map(|g| g.name.clone()).collect(),
+        rating: d.vote_average.filter(|r| *r > 0.0),
+        ids,
+    };
+    sqlx::query("UPDATE shows SET meta = ?, meta_updated_at = ? WHERE id = ?")
+        .bind(serde_json::to_string(&meta)?)
+        .bind(now())
+        .bind(show_id)
+        .execute(pool)
+        .await?;
+    save_artwork(
+        pool,
+        c,
+        cfg,
+        Some(show_id),
+        None,
+        None,
+        "poster",
+        d.poster_path.as_deref(),
+        "w780",
+    )
+    .await?;
+    save_artwork(
+        pool,
+        c,
+        cfg,
+        Some(show_id),
+        None,
+        None,
+        "backdrop",
+        d.backdrop_path.as_deref(),
+        "w1280",
+    )
+    .await?;
+
+    let episodes: Vec<(i64, Option<i64>, Option<i64>)> =
+        sqlx::query_as("SELECT id, season, episode FROM items WHERE show_id = ?")
+            .bind(show_id)
+            .fetch_all(pool)
+            .await?;
+    let seasons: BTreeSet<i64> = episodes.iter().filter_map(|(_, s, _)| *s).collect();
+    for n in seasons {
+        if !d.seasons.iter().any(|s| s.season_number == n) {
+            continue;
+        }
+        let season = match c.season(tmdb_id, n).await {
+            Ok(s) => s,
+            Err(tmdb::Error::NotFound) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        save_artwork(
+            pool,
+            c,
+            cfg,
+            Some(show_id),
+            None,
+            Some(n),
+            "poster",
+            season.poster_path.as_deref(),
+            "w780",
+        )
+        .await?;
+        for (item, _, e) in episodes.iter().filter(|(_, s, _)| *s == Some(n)) {
+            let Some(ep) = e.and_then(|e| season.episodes.iter().find(|x| x.episode_number == e))
+            else {
+                continue;
+            };
+            let meta = Meta {
+                title: nonempty(ep.name.clone()),
+                overview: nonempty(ep.overview.clone()),
+                year: tmdb::year(&ep.air_date),
+                premiere_date: nonempty(ep.air_date.clone()),
+                rating: ep.vote_average.filter(|r| *r > 0.0),
+                ..Default::default()
+            };
+            sqlx::query("UPDATE items SET meta = ?, meta_updated_at = ? WHERE id = ?")
+                .bind(serde_json::to_string(&meta)?)
+                .bind(now())
+                .bind(item)
+                .execute(pool)
+                .await?;
+            save_artwork(
+                pool,
+                c,
+                cfg,
+                None,
+                Some(*item),
+                None,
+                "thumb",
+                ep.still_path.as_deref(),
+                "w780",
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Fetches a matched movie's details and stores them.
+pub async fn apply_movie(
+    pool: &SqlitePool,
+    c: &Client,
+    cfg: &Config,
+    item_id: i64,
+    tmdb_id: i64,
+) -> Result<()> {
+    let d = c.movie(tmdb_id).await?;
+    let mut ids = BTreeMap::from([("tmdb".to_owned(), d.id.to_string())]);
+    if let Some(i) = &d.imdb_id {
+        ids.insert("imdb".into(), i.clone());
+    }
+    let meta = Meta {
+        title: Some(d.title.clone()),
+        original_title: d.original_title.clone(),
+        overview: nonempty(d.overview.clone()),
+        year: tmdb::year(&d.release_date),
+        premiere_date: nonempty(d.release_date.clone()),
+        genres: d.genres.iter().map(|g| g.name.clone()).collect(),
+        rating: d.vote_average.filter(|r| *r > 0.0),
+        ids,
+    };
+    sqlx::query("UPDATE items SET meta = ?, meta_updated_at = ? WHERE id = ?")
+        .bind(serde_json::to_string(&meta)?)
+        .bind(now())
+        .bind(item_id)
+        .execute(pool)
+        .await?;
+    save_artwork(
+        pool,
+        c,
+        cfg,
+        None,
+        Some(item_id),
+        None,
+        "poster",
+        d.poster_path.as_deref(),
+        "w780",
+    )
+    .await?;
+    save_artwork(
+        pool,
+        c,
+        cfg,
+        None,
+        Some(item_id),
+        None,
+        "backdrop",
+        d.backdrop_path.as_deref(),
+        "w1280",
+    )
+    .await?;
+    Ok(())
+}
+
+/// What a show or movie row looks like for identification.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Subject {
+    pub id: i64,
+    pub title: String,
+    pub year: Option<i64>,
+    pub ids: String,
+    pub match_status: String,
+    pub tmdb_id: Option<i64>,
+    pub has_meta: bool,
+}
+
+/// Outcome of identifying a library.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Stats {
+    /// Newly matched automatically.
+    pub matched: usize,
+    /// Needing a person to pick (see the review queue).
+    pub review: usize,
+    pub not_found: usize,
+    /// Matched ones whose metadata was (re)fetched.
+    pub updated: usize,
+    /// Couldn't be processed (network errors etc.); retried next time.
+    pub failed: usize,
+}
+
+/// The result of identifying a show or movie.
+#[derive(Debug, Clone, Default)]
+pub struct Outcome<'a> {
+    /// 'matched' | 'review' | 'not_found'.
+    pub status: &'a str,
+    /// 'ids' | 'search' | 'manual'.
+    pub source: Option<&'a str>,
+    pub tmdb_id: Option<i64>,
+    pub score: Option<f64>,
+    pub candidates: &'a [Candidate],
+}
+
+/// Records a match (or not) for a show (`tv`) or movie, applying its metadata when matched.
+pub async fn record_match(
+    pool: &SqlitePool,
+    c: &Client,
+    cfg: &Config,
+    tv: bool,
+    id: i64,
+    o: &Outcome<'_>,
+) -> Result<()> {
+    if let Some(t) = o.tmdb_id {
+        if tv {
+            apply_show(pool, c, cfg, id, t).await?;
+        } else {
+            apply_movie(pool, c, cfg, id, t).await?;
+        }
+    } else {
+        clear_metadata(pool, tv, id).await?;
+    }
+    let table = if tv { "shows" } else { "items" };
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE {table} SET match_status = ?, match_source = ?, tmdb_id = ?, match_score = ?,
+         match_candidates = ?, matched_at = ? WHERE id = ?"
+    )))
+    .bind(o.status)
+    .bind(o.source)
+    .bind(o.tmdb_id)
+    .bind(o.score)
+    .bind(serde_json::to_string(o.candidates)?)
+    .bind(now())
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Forgets fetched metadata (and downloaded artwork) for a show or movie.
+pub async fn clear_metadata(pool: &SqlitePool, tv: bool, id: i64) -> Result<()> {
+    if tv {
+        sqlx::query("UPDATE shows SET meta = NULL WHERE id = ?")
+            .bind(id)
+            .execute(pool)
+            .await?;
+        sqlx::query("UPDATE items SET meta = NULL WHERE show_id = ?")
+            .bind(id)
+            .execute(pool)
+            .await?;
+        sqlx::query(
+            "DELETE FROM images WHERE source = 'tmdb' AND (show_id = ?1 OR item_id IN (SELECT id FROM items WHERE show_id = ?1))",
+        )
+        .bind(id)
+        .execute(pool)
+        .await?;
+    } else {
+        sqlx::query("UPDATE items SET meta = NULL WHERE id = ?")
+            .bind(id)
+            .execute(pool)
+            .await?;
+        sqlx::query("DELETE FROM images WHERE source = 'tmdb' AND item_id = ?")
+            .bind(id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn local_show(pool: &SqlitePool, s: &Subject) -> Result<LocalShow> {
+    let episodes: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT season, episode FROM items WHERE show_id = ? AND season IS NOT NULL AND episode IS NOT NULL",
+    )
+    .bind(s.id)
+    .fetch_all(pool)
+    .await?;
+    Ok(LocalShow {
+        title: s.title.clone(),
+        year: s.year,
+        episodes,
+    })
+}
+
+async fn local_movie(pool: &SqlitePool, s: &Subject) -> Result<LocalMovie> {
+    let media: Option<String> = sqlx::query_scalar("SELECT media FROM items WHERE id = ?")
+        .bind(s.id)
+        .fetch_one(pool)
+        .await?;
+    let duration = media
+        .and_then(|m| serde_json::from_str::<crate::probe::MediaInfo>(&m).ok())
+        .and_then(|m| m.duration)
+        .map(|d| d / 60.0);
+    Ok(LocalMovie {
+        title: s.title.clone(),
+        year: s.year,
+        duration_minutes: duration,
+    })
+}
+
+/// Matches one show or movie (by ids, else by search) and records the outcome.
+pub async fn identify_one(
+    pool: &SqlitePool,
+    c: &Client,
+    cfg: &Config,
+    tv: bool,
+    s: &Subject,
+) -> Result<&'static str> {
+    let ids: BTreeMap<String, String> = serde_json::from_str(&s.ids).unwrap_or_default();
+    if let Some(t) = from_ids(c, &ids, tv).await? {
+        let o = Outcome {
+            status: "matched",
+            source: Some("ids"),
+            tmdb_id: Some(t),
+            score: Some(1.0),
+            candidates: &[],
+        };
+        record_match(pool, c, cfg, tv, s.id, &o).await?;
+        return Ok("matched");
+    }
+    let candidates = if tv {
+        search_show(c, &local_show(pool, s).await?).await?
+    } else {
+        search_movie(c, &local_movie(pool, s).await?).await?
+    };
+    let (status, tmdb_id, score) = match decide(&candidates) {
+        Decision::Match(id, score) => ("matched", Some(id), Some(score)),
+        Decision::Review => ("review", None, candidates.first().map(|c| c.score)),
+        Decision::NotFound => ("not_found", None, candidates.first().map(|c| c.score)),
+    };
+    let o = Outcome {
+        status,
+        source: Some("search"),
+        tmdb_id,
+        score,
+        candidates: &candidates,
+    };
+    record_match(pool, c, cfg, tv, s.id, &o).await?;
+    Ok(status)
+}
+
+/// What the files say (names, and NFO when enabled), ignoring any earlier match: what to
+/// identify by.
+macro_rules! subject_cols {
+    () => {
+        "id, COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.title') END, file_title, title) AS title,
+         COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.year') END, file_year) AS year,
+         json_patch(CASE WHEN ?1 THEN COALESCE(json_extract(nfo, '$.ids'), '{}') ELSE '{}' END, file_ids) AS ids,
+         match_status, tmdb_id, meta IS NOT NULL AS has_meta"
+    };
+}
+
+/// Shows (or movies) of a library to consider.
+async fn subjects(pool: &SqlitePool, tv: bool, library_id: i64) -> Result<Vec<Subject>> {
+    let sql = if tv {
+        concat!("SELECT ", subject_cols!(), " FROM shows
+         WHERE library_id = ?2 AND EXISTS (SELECT 1 FROM items WHERE show_id = shows.id) ORDER BY title")
+    } else {
+        concat!(
+            "SELECT ",
+            subject_cols!(),
+            " FROM items WHERE library_id = ?2 AND kind = 'movie' ORDER BY title"
+        )
+    };
+    let use_nfo = crate::db::use_nfo(pool).await?;
+    Ok(sqlx::query_as(sql)
+        .bind(use_nfo)
+        .bind(library_id)
+        .fetch_all(pool)
+        .await?)
+}
+
+/// One show (`tv`) or movie, by id.
+pub async fn subject(pool: &SqlitePool, tv: bool, id: i64) -> Result<Option<Subject>> {
+    let sql = if tv {
+        concat!("SELECT ", subject_cols!(), " FROM shows WHERE id = ?2")
+    } else {
+        concat!(
+            "SELECT ",
+            subject_cols!(),
+            " FROM items WHERE id = ?2 AND kind = 'movie'"
+        )
+    };
+    let use_nfo = crate::db::use_nfo(pool).await?;
+    Ok(sqlx::query_as(sql)
+        .bind(use_nfo)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?)
+}
+
+/// Identifies what's new in a library, and fills in metadata for matched shows with new
+/// episodes. With `refresh`, also re-fetches metadata for everything matched.
+pub async fn identify_library(
+    pool: &SqlitePool,
+    c: &Client,
+    cfg: &Config,
+    library_id: i64,
+    refresh: bool,
+    ctl: &ScanCtl,
+) -> Result<Stats> {
+    let kind: String = sqlx::query_scalar("SELECT kind FROM libraries WHERE id = ?")
+        .bind(library_id)
+        .fetch_one(pool)
+        .await?;
+    let tv = kind == "tv";
+    let all = subjects(pool, tv, library_id).await?;
+    // Matched shows with episodes that have no metadata yet (new episodes since the last fetch).
+    let stale_shows: BTreeSet<i64> = if tv {
+        sqlx::query_scalar(
+            "SELECT DISTINCT show_id FROM items WHERE library_id = ? AND meta IS NULL AND show_id IS NOT NULL",
+        )
+        .bind(library_id)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let todo: Vec<&Subject> = all
+        .iter()
+        .filter(|s| match s.match_status.as_str() {
+            "pending" => true,
+            "matched" => refresh || !s.has_meta || stale_shows.contains(&s.id),
+            _ => false,
+        })
+        .collect();
+    *ctl.total.lock().unwrap() = Some(todo.len());
+    let mut stats = Stats::default();
+    for (i, s) in todo.iter().enumerate() {
+        if ctl.cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled.into());
+        }
+        *ctl.current.lock().unwrap() = Some(s.title.clone());
+        let outcome = if s.match_status == "matched"
+            && let Some(t) = s.tmdb_id
+        {
+            let r = if tv {
+                apply_show(pool, c, cfg, s.id, t).await
+            } else {
+                apply_movie(pool, c, cfg, s.id, t).await
+            };
+            r.map(|_| "updated")
+        } else {
+            identify_one(pool, c, cfg, tv, s).await
+        };
+        match outcome {
+            Ok("matched") => stats.matched += 1,
+            Ok("review") => stats.review += 1,
+            Ok("not_found") => stats.not_found += 1,
+            Ok(_) => stats.updated += 1,
+            Err(e) => {
+                // A bad token fails everything: stop and say so.
+                if matches!(e.downcast_ref::<tmdb::Error>(), Some(tmdb::Error::BadToken)) {
+                    return Err(e);
+                }
+                warn!(title = %s.title, error = %e, "identification failed");
+                stats.failed += 1;
+            }
+        }
+        ctl.done.store(i + 1, Ordering::Relaxed);
+    }
+    crate::db::refresh_display(pool, crate::db::use_nfo(pool).await?).await?;
+    info!(library_id, ?stats, "identification finished");
+    Ok(stats)
+}
+
+/// Path of the directory for downloaded artwork, under the cache directory.
+pub fn artwork_dir(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("artwork").join("tmdb")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_compare_loosely() {
+        assert_eq!(
+            normalize("The Fall of the Lighthouse"),
+            "fall of the lighthouse"
+        );
+        assert_eq!(
+            normalize("Glass Harbour: A Quiet Mystery"),
+            "glass harbour a quiet mystery"
+        );
+        assert_eq!(
+            normalize("Ada Lane: It's Been Fun"),
+            "ada lane its been fun"
+        );
+        assert_eq!(
+            similarity(
+                "Glass Harbour A Quiet Mystery",
+                "Glass Harbour: A Quiet Mystery"
+            ),
+            1.0
+        );
+        assert_eq!(similarity("Law & Order", "Law and Order"), 1.0);
+        // A misspelling still matches; a sibling series doesn't.
+        assert!(similarity("Harbour Watch Mediteranian", "Harbour Watch Mediterranean") > 0.85);
+        assert!(similarity("Harbour Watch Mediteranian", "Harbour Watch Sailing Yacht") < 0.7);
+        assert!(similarity("Severance", "Silo") < 0.5);
+    }
+
+    #[test]
+    fn query_variants_drop_words() {
+        assert_eq!(
+            query_variants("Harbour Watch Mediteranian"),
+            ["Harbour Watch Mediteranian", "harbour watch"]
+        );
+        assert_eq!(query_variants("Silo"), ["Silo"]);
+        assert_eq!(
+            query_variants("Tom Field - Our Man In"),
+            [
+                "Tom Field - Our Man In",
+                "tom field our man in",
+                "tom field our man",
+                "tom field our"
+            ]
+        );
+    }
+
+    #[test]
+    fn structure_fits() {
+        let seasons = [
+            tmdb::SeasonSummary {
+                season_number: 0,
+                episode_count: 2,
+                poster_path: None,
+            },
+            tmdb::SeasonSummary {
+                season_number: 1,
+                episode_count: 10,
+                poster_path: None,
+            },
+            tmdb::SeasonSummary {
+                season_number: 2,
+                episode_count: 8,
+                poster_path: None,
+            },
+        ];
+        assert_eq!(structure_fit(&[(1, 1), (1, 10), (2, 8)], &seasons), 1.0);
+        assert_eq!(structure_fit(&[(1, 1), (3, 1)], &seasons), 0.5);
+        assert_eq!(
+            structure_fit(&[(0, 5), (1, 2)], &seasons),
+            1.0,
+            "specials don't count"
+        );
+    }
+
+    fn cand(id: i64, score: f64) -> Candidate {
+        Candidate {
+            tmdb_id: id,
+            title: String::new(),
+            year: None,
+            overview: None,
+            poster_path: None,
+            score,
+        }
+    }
+
+    #[test]
+    fn decisions() {
+        assert_eq!(
+            decide(&[cand(1, 0.95), cand(2, 0.5)]),
+            Decision::Match(1, 0.95)
+        );
+        assert_eq!(
+            decide(&[cand(1, 0.95), cand(2, 0.9)]),
+            Decision::Review,
+            "too close"
+        );
+        assert_eq!(decide(&[cand(1, 0.7)]), Decision::Review);
+        assert_eq!(decide(&[cand(1, 0.3)]), Decision::NotFound);
+        assert_eq!(decide(&[]), Decision::NotFound);
+    }
+}

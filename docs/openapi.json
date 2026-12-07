@@ -1064,6 +1064,95 @@
         ]
       }
     },
+    "/api/v1/libraries/{id}/identify": {
+      "post": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "Identify a library's series or movies on TMDB and fetch their metadata.",
+        "description": "New and unmatched items are identified; matched series get metadata for new episodes. Scans\nqueue this automatically once a TMDB access token is set. If identification of this library\nis already queued or running, that job is returned instead.",
+        "operationId": "identifyLibrary",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Library id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Queued; follow it at the `Location` header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No TMDB access token is set (`provider_not_configured`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/libraries/{id}/scans": {
       "post": {
         "tags": [
@@ -1114,6 +1203,152 @@
             }
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/matches": {
+      "get": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "Series and movies with their matches, e.g. those waiting for review. Series first, then\nmovies, each by title.",
+        "operationId": "listMatches",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only these (omit for all).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MatchStatus"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of items to return (1–500).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/matches/summary": {
+      "get": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "How many series and movies are matched, waiting for review, and so on.",
+        "operationId": "getMatchSummary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1896,6 +2131,439 @@
         ]
       }
     },
+    "/api/v1/movies/{id}/match": {
+      "get": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "What a movie is matched to on TMDB, and the alternatives considered.",
+        "operationId": "getMovieMatch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "Match a movie to a TMDB entry by hand, and fetch its metadata. Automatic identification leaves it alone afterwards.",
+        "operationId": "setMovieMatch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No TMDB access token is set (`provider_not_configured`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such TMDB entry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TMDB unreachable or rejected the token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "Remove a movie's match: forget fetched metadata and artwork, and show what the files say. Automatic identification leaves it alone afterwards.",
+        "operationId": "deleteMovieMatch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/movies/{id}/match/candidates": {
+      "get": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "Search TMDB for a movie, to pick a match by hand.",
+        "operationId": "searchMovieCandidates",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "description": "Title to search for.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No TMDB access token is set",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TMDB unreachable or rejected the token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/movies/{id}/match/identify": {
+      "post": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "Identify a movie automatically again, now.",
+        "operationId": "identifyMovie",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No TMDB access token is set",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TMDB unreachable or rejected the token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "tags": [
@@ -2134,6 +2802,439 @@
             }
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/series/{id}/match": {
+      "get": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "What a series is matched to on TMDB, and the alternatives considered.",
+        "operationId": "getSeriesMatch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "Match a series to a TMDB entry by hand, and fetch its metadata. Automatic identification leaves it alone afterwards.",
+        "operationId": "setSeriesMatch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No TMDB access token is set (`provider_not_configured`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such TMDB entry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TMDB unreachable or rejected the token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "Remove a series' match: forget fetched metadata and artwork, and show what the files say. Automatic identification leaves it alone afterwards.",
+        "operationId": "deleteSeriesMatch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/series/{id}/match/candidates": {
+      "get": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "Search TMDB for a series, to pick a match by hand.",
+        "operationId": "searchSeriesCandidates",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "description": "Title to search for.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No TMDB access token is set",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TMDB unreachable or rejected the token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/series/{id}/match/identify": {
+      "post": {
+        "tags": [
+          "identification"
+        ],
+        "summary": "Identify a series automatically again, now.",
+        "operationId": "identifySeries",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No TMDB access token is set",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "TMDB unreachable or rejected the token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3848,6 +4949,66 @@
           }
         }
       },
+      "Candidate": {
+        "type": "object",
+        "description": "A possible match on TMDB.",
+        "required": [
+          "tmdb_id",
+          "title"
+        ],
+        "properties": {
+          "overview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Small poster on TMDB's image server (loaded by the browser), if any."
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "How well it fits what the files say, 0–1 (null for manual searches)."
+          },
+          "title": {
+            "type": "string"
+          },
+          "tmdb_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "CandidateList": {
+        "type": "object",
+        "description": "Search results from the metadata provider.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            }
+          }
+        }
+      },
       "CauseCount": {
         "type": "object",
         "description": "Number of items not direct-played for a given reason.",
@@ -4206,8 +5367,59 @@
           "internal",
           "invalid_credentials",
           "elevation_required",
-          "too_many_attempts"
+          "too_many_attempts",
+          "provider_not_configured",
+          "invalid_token",
+          "provider_unavailable"
         ]
+      },
+      "IdentifyRequest": {
+        "type": "object",
+        "description": "Options for identifying a library.",
+        "properties": {
+          "refresh": {
+            "type": "boolean",
+            "description": "Also fetch metadata again for everything already matched (e.g. after changing the\nmetadata language). Default false: only new and unmatched items."
+          }
+        }
+      },
+      "IdentifyResult": {
+        "type": "object",
+        "description": "Outcome of identifying a library.",
+        "required": [
+          "matched",
+          "review",
+          "not_found",
+          "updated",
+          "failed"
+        ],
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "description": "Couldn't be processed (e.g. network errors); retried next time.",
+            "minimum": 0
+          },
+          "matched": {
+            "type": "integer",
+            "description": "Shows or movies matched automatically.",
+            "minimum": 0
+          },
+          "not_found": {
+            "type": "integer",
+            "description": "Nothing similar found.",
+            "minimum": 0
+          },
+          "review": {
+            "type": "integer",
+            "description": "Waiting for a person to pick the right match (see `listMatches`).",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "description": "Already matched; metadata fetched again (new episodes, or a refresh).",
+            "minimum": 0
+          }
+        }
       },
       "Images": {
         "type": "object",
@@ -4453,6 +5665,17 @@
             "type": "integer",
             "format": "int64"
           },
+          "identify_result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IdentifyResult",
+                "description": "Set when an identification succeeded."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/JobKind"
           },
@@ -4512,7 +5735,8 @@
         "type": "string",
         "description": "What a job does.",
         "enum": [
-          "library_scan"
+          "library_scan",
+          "identify"
         ]
       },
       "JobPage": {
@@ -4553,7 +5777,8 @@
         "enum": [
           "manual",
           "scheduled",
-          "library_added"
+          "library_added",
+          "after_scan"
         ]
       },
       "Library": {
@@ -4759,6 +5984,184 @@
           "warn",
           "error"
         ]
+      },
+      "Match": {
+        "type": "object",
+        "description": "What a series or movie is matched to, and the alternatives considered.",
+        "required": [
+          "status",
+          "candidates",
+          "search_title"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            },
+            "description": "Candidates from the last automatic search, best first."
+          },
+          "matched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339."
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Confidence of an automatic match, 0–1."
+          },
+          "search_title": {
+            "type": "string",
+            "description": "What identification goes by: the title and year from the file and folder names (or NFO\nfiles, when used)."
+          },
+          "search_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MatchSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/MatchStatus"
+          },
+          "tmdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tmdb_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Link to the matched entry on TMDB's website."
+          }
+        }
+      },
+      "MatchEntry": {
+        "type": "object",
+        "description": "A series' or movie's match, for the review queue.",
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "match"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Series id or item id."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SubjectKind"
+          },
+          "library_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "match": {
+            "$ref": "#/components/schemas/Match"
+          },
+          "title": {
+            "type": "string",
+            "description": "Current display title."
+          }
+        }
+      },
+      "MatchPage": {
+        "type": "object",
+        "description": "A page of series and movies with their matches.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchEntry"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of matching items (across all pages)."
+          }
+        }
+      },
+      "MatchSource": {
+        "type": "string",
+        "description": "How a match was made.",
+        "enum": [
+          "ids",
+          "search",
+          "manual"
+        ]
+      },
+      "MatchStatus": {
+        "type": "string",
+        "description": "Where a match stands.",
+        "enum": [
+          "pending",
+          "matched",
+          "review",
+          "not_found"
+        ]
+      },
+      "MatchSummary": {
+        "type": "object",
+        "description": "How many series and movies are in each state.",
+        "required": [
+          "pending",
+          "matched",
+          "review",
+          "not_found",
+          "provider_configured"
+        ],
+        "properties": {
+          "matched": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_found": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "provider_configured": {
+            "type": "boolean",
+            "description": "Whether a TMDB access token is set (identification can't run without one)."
+          },
+          "review": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "Me": {
         "type": "object",
@@ -5567,6 +6970,19 @@
           }
         }
       },
+      "SetMatch": {
+        "type": "object",
+        "description": "Choose a match by hand.",
+        "required": [
+          "tmdb_id"
+        ],
+        "properties": {
+          "tmdb_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "SetPasswordRequest": {
         "type": "object",
         "description": "New admin password.",
@@ -5589,7 +7005,9 @@
           "library_scan_interval_minutes",
           "max_transcodes",
           "max_remux",
-          "use_nfo_metadata"
+          "use_nfo_metadata",
+          "tmdb_token_set",
+          "metadata_language"
         ],
         "properties": {
           "background_subtitle_extraction": {
@@ -5613,6 +7031,14 @@
             "format": "int32",
             "description": "Most full (video) transcodes at once. Each can keep a CPU core or more busy; further\nplayback that needs one is refused until one ends. 0 means only direct play, remux and\naudio conversion. Lowering it doesn't stop running streams.",
             "minimum": 0
+          },
+          "metadata_language": {
+            "type": "string",
+            "description": "Language for titles and plots from TMDB, e.g. `en-US` or `sv-SE`."
+          },
+          "tmdb_token_set": {
+            "type": "boolean",
+            "description": "Whether a TMDB access token is set. The token itself is never returned."
           },
           "use_nfo_metadata": {
             "type": "boolean",
@@ -5656,6 +7082,20 @@
             "format": "int32",
             "description": "0–16.",
             "minimum": 0
+          },
+          "metadata_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "e.g. `en-US`. Changing it re-fetches metadata for everything identified."
+          },
+          "tmdb_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "TMDB \"API Read Access Token\" (from themoviedb.org → Settings → API). Checked with TMDB\nbefore saving; an empty string removes it. Setting one starts identifying all libraries."
           },
           "use_nfo_metadata": {
             "type": [
@@ -5773,6 +7213,14 @@
             "minimum": 0
           }
         }
+      },
+      "SubjectKind": {
+        "type": "string",
+        "description": "Series or movie.",
+        "enum": [
+          "series",
+          "movie"
+        ]
       },
       "SubtitleExtractionStatus": {
         "type": "object",
@@ -6123,6 +7571,10 @@
     {
       "name": "system",
       "description": "Server information, settings and background jobs"
+    },
+    {
+      "name": "identification",
+      "description": "Match series and movies to TMDB for titles, plots and artwork; review uncertain matches"
     }
   ]
 }

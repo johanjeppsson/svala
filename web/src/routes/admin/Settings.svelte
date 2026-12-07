@@ -6,6 +6,8 @@
   let interval = $state(60);
   let maxTranscodes = $state(2);
   let maxRemux = $state(8);
+  let token = $state('');
+  let language = $state('en-US');
 
   api(() => client.GET('/api/v1/system/settings'))
     .then((s) => {
@@ -13,6 +15,7 @@
       interval = s.library_scan_interval_minutes;
       maxTranscodes = s.max_transcodes;
       maxRemux = s.max_remux;
+      language = s.metadata_language;
     })
     .catch((x) => toast(errorMessage(x), 'error'));
 
@@ -47,6 +50,52 @@
         </span>
       </span>
     </label>
+
+    <div class="panel stack">
+      <div>
+        <b>Metadata from TMDB</b>
+        {#if settings.tmdb_token_set}<span class="badge ok">connected</span>{:else}<span class="dim small">(not set up)</span>{/if}
+        <span class="d">
+          Svala identifies series and movies on <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">The Movie
+          Database</a> by their file and folder names, and fetches titles, plots, episode names and artwork the folders lack.
+          Create a free account, then copy the <b>API Read Access Token</b> (the long one) from
+          <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">Settings → API</a>. It's checked
+          with TMDB before saving and never shown again. Saving it starts identifying all libraries.
+        </span>
+      </div>
+      <form
+        class="hstack"
+        onsubmit={async (e) => {
+          e.preventDefault();
+          await save({ tmdb_token: token }, 'TMDB access token');
+          token = '';
+        }}
+      >
+        <input
+          type="password"
+          bind:value={token}
+          autocomplete="off"
+          placeholder={settings.tmdb_token_set ? 'Replace the saved token' : 'API Read Access Token'}
+          aria-label="TMDB API Read Access Token"
+          style="flex:1"
+        />
+        <button class="ghost" disabled={!token.trim()}>Save</button>
+        {#if settings.tmdb_token_set}
+          <button class="ghost" type="button" onclick={() => save({ tmdb_token: '' }, 'TMDB access token removed')}>Remove</button>
+        {/if}
+      </form>
+      <form
+        class="hstack"
+        onsubmit={(e) => {
+          e.preventDefault();
+          save({ metadata_language: language }, 'metadata language');
+        }}
+      >
+        <input bind:value={language} style="width:120px" aria-label="Metadata language" />
+        <span class="dim small">Language for titles and plots, e.g. <code>en-US</code> or <code>sv-SE</code>. Changing it fetches everything again.</span>
+        <button class="ghost" disabled={language === settings.metadata_language}>Save</button>
+      </form>
+    </div>
 
     <label class="panel check">
       <input
