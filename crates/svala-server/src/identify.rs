@@ -9,9 +9,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::sync::atomic::Ordering;
 
 use anyhow::Result;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tracing::{info, warn};
@@ -73,6 +75,14 @@ pub fn similarity(a: &str, b: &str) -> f64 {
     best
 }
 
+/// The numbers in a normalized title ("toy story 2" → {"2"}).
+fn numbers(s: &str) -> BTreeSet<String> {
+    s.split(' ')
+        .filter(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()))
+        .map(|w| w.trim_start_matches('0').to_owned())
+        .collect()
+}
+
 fn similarity_whole(a: &str, b: &str) -> f64 {
     let (a, b) = (normalize(a), normalize(b));
     if a.is_empty() || b.is_empty() {
@@ -81,32 +91,33 @@ fn similarity_whole(a: &str, b: &str) -> f64 {
     if a == b {
         return 1.0;
     }
-    let words = |s: &str, all: bool| {
-        let mut w: Vec<&str> = s
-            .split(' ')
-            .filter(|w| all || !MINOR_WORDS.contains(w))
-            .collect();
+    let sorted = |s: &str| {
+        let mut w: Vec<&str> = s.split(' ').collect();
         w.sort_unstable();
         w.join(" ")
     };
-    let mut sim = strsim::normalized_levenshtein(&a, &b).max(strsim::normalized_levenshtein(
-        &words(&a, true),
-        &words(&b, true),
-    ));
-    let (ca, cb) = (words(&a, false), words(&b, false));
+    let core = |s: &str| {
+        s.split(' ')
+            .filter(|w| !MINOR_WORDS.contains(w))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // Word order and small words matter a little ("Harbour of Ice" is not "Ice Harbour").
+    let mut sim = strsim::normalized_levenshtein(&a, &b)
+        .max(0.9 * strsim::normalized_levenshtein(&sorted(&a), &sorted(&b)));
+    let (ca, cb) = (core(&a), core(&b));
     if !ca.is_empty() && !cb.is_empty() {
-        sim = sim.max(strsim::normalized_levenshtein(&ca, &cb));
+        sim = sim.max(0.95 * strsim::normalized_levenshtein(&ca, &cb));
     }
     // Sequels: "Harbour 2" is not "Harbour 3", however alike the rest is.
-    let numbers = |s: &str| -> BTreeSet<String> {
-        s.split(' ')
-            .filter(|w| w.chars().all(|c| c.is_ascii_digit()))
-            .map(|w| w.trim_start_matches('0').to_owned())
-            .collect()
-    };
     let (na, nb) = (numbers(&a), numbers(&b));
-    if !na.is_empty() && !nb.is_empty() && na != nb {
-        sim *= 0.6;
+    if na != nb {
+        // Different numbers: another part. A number on one side only: probably a sequel.
+        sim *= if na.is_empty() || nb.is_empty() {
+            0.8
+        } else {
+            0.6
+        };
     }
     sim
 }
@@ -146,6 +157,60 @@ pub fn structure_fit(episodes: &[(i64, i64)], seasons: &[tmdb::SeasonSummary]) -
 }
 
 /// `close[d]` when the years are `d` apart, `off` beyond that, nothing without a local year.
+/// "Episode 3", "Avsnitt 3": a number standing in for a title.
+fn placeholder_title(t: &str) -> bool {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:episode|avsnitt|afsnit|jakso|folge|épisode|episodio|aflevering|odcinek|ep)\.?\s*\d+$")
+            .unwrap()
+    });
+    RE.is_match(t.trim())
+}
+
+/// Share of the local episode titles (season, title) found among a season's episode names
+/// (`theirs`: season → names), in any order. `None` when there's too little to compare: fewer
+/// than three titles on either side.
+pub fn titles_fit(local: &[(i64, String)], theirs: &HashMap<i64, Vec<String>>) -> Option<f64> {
+    let relevant: Vec<&(i64, String)> = local
+        .iter()
+        .filter(|(s, _)| theirs.get(s).is_some_and(|n| n.len() >= 3))
+        .collect();
+    if relevant.len() < 3 {
+        return None;
+    }
+    let found = relevant
+        .iter()
+        .filter(|(s, t)| theirs[s].iter().any(|n| similarity(t, n) >= 0.75))
+        .count();
+    Some(found as f64 / relevant.len() as f64)
+}
+
+/// Episode names of up to two seasons of a show, those most of the local titles are in.
+async fn season_titles(
+    c: &Client,
+    tv_id: i64,
+    local: &[(i64, String)],
+) -> HashMap<i64, Vec<String>> {
+    let mut per_season: BTreeMap<i64, usize> = BTreeMap::new();
+    for (s, _) in local {
+        *per_season.entry(*s).or_default() += 1;
+    }
+    let mut seasons: Vec<(i64, usize)> = per_season.into_iter().collect();
+    seasons.sort_by_key(|(s, n)| (std::cmp::Reverse(*n), *s));
+    let mut out = HashMap::new();
+    for (season, _) in seasons.into_iter().take(2) {
+        if let Ok(se) = c.season(tv_id, season).await {
+            let names: Vec<String> = se
+                .episodes
+                .into_iter()
+                .filter_map(|e| e.name)
+                .filter(|n| !placeholder_title(n))
+                .collect();
+            out.insert(season, names);
+        }
+    }
+    out
+}
+
 fn year_adjust(local: Option<i64>, theirs: Option<i64>, close: &[f64], off: f64) -> f64 {
     match (local, theirs) {
         (Some(a), Some(b)) => close
@@ -181,7 +246,9 @@ pub fn decide(sorted: &[Candidate]) -> Decision {
     match sorted {
         [] => Decision::NotFound,
         [best, rest @ ..] => {
-            let margin = best.score - rest.first().map_or(0.0, |c| c.score);
+            // Rounded like the scores: 0.96 − 0.88 is 0.08.
+            let margin =
+                ((best.score - rest.first().map_or(0.0, |c| c.score)) * 100.0).round() / 100.0;
             let accept = if rest.is_empty() { ACCEPT_LONE } else { ACCEPT };
             if best.score >= accept && margin >= MARGIN {
                 Decision::Match(best.tmdb_id, best.score)
@@ -195,6 +262,10 @@ pub fn decide(sorted: &[Candidate]) -> Decision {
 }
 
 fn sort_candidates(c: &mut Vec<Candidate>) {
+    // Two decimals, as shown: 0.7 + 0.1 is 0.8, not 0.79999….
+    for x in c.iter_mut() {
+        x.score = (x.score * 100.0).round() / 100.0;
+    }
     c.sort_by(|a, b| b.score.total_cmp(&a.score));
     c.truncate(8);
 }
@@ -206,6 +277,8 @@ pub struct LocalShow {
     pub year: Option<i64>,
     /// (season, episode) of each episode on disk.
     pub episodes: Vec<(i64, i64)>,
+    /// (season, title) of episodes whose file names carry a title.
+    pub episode_titles: Vec<(i64, String)>,
 }
 
 /// What we know locally about a movie.
@@ -243,17 +316,23 @@ pub async fn search_show(c: &Client, local: &LocalShow) -> tmdb::Result<Vec<Cand
     for (i, (r, mut name, first)) in results.into_iter().enumerate() {
         let year = tmdb::year(&r.first_air_date);
         let mut structure = 0.0;
+        let mut titles = None;
         if i < 4
-            && name >= 0.4
+            && name >= 0.25
             && let Ok(d) = c.tv(r.id).await
         {
             structure = structure_fit(&local.episodes, &d.seasons);
-            name = best_alternative(name, &local.title, &d.alternative_titles);
+            name = best_alternative(name, &local.title, &d.name, &d.alternative_titles);
+            if local.episode_titles.len() >= 3 && name >= 0.4 {
+                let theirs = season_titles(c, r.id, &local.episode_titles).await;
+                titles = titles_fit(&local.episode_titles, &theirs);
+            }
         }
-        let score = 0.6 * name
-            + 0.3 * structure
-            + year_adjust(local.year, year, &[0.1, 0.03], -0.15)
-            + if first { 0.05 } else { 0.0 };
+        let fit =
+            year_adjust(local.year, year, &[0.1, 0.03], -0.15) + if first { 0.05 } else { 0.0 };
+        // Episode titles in the file names tell same-named shows apart. Only as a bonus: files
+        // often carry titles in another language, or of another cut, than TMDB's.
+        let score = 0.6 * name + 0.3 * structure + fit + 0.2 * titles.unwrap_or(0.0);
         out.push(Candidate {
             tmdb_id: r.id,
             title: r.name,
@@ -296,10 +375,10 @@ pub async fn search_movie(c: &Client, local: &LocalMovie) -> tmdb::Result<Vec<Ca
         // tells remakes and same-named films apart.
         let mut runtime = 0.0;
         if i < 3
-            && name >= 0.4
+            && name >= 0.25
             && let Ok(m) = c.movie(r.id).await
         {
-            name = best_alternative(name, &local.title, &m.alternative_titles);
+            name = best_alternative(name, &local.title, &m.title, &m.alternative_titles);
             if let (Some(d), Some(rt)) = (local.duration_minutes, m.runtime.filter(|r| *r > 0)) {
                 let diff = (rt as f64 - d).abs();
                 if diff <= (d * 0.05).max(5.0) {
@@ -329,9 +408,18 @@ pub async fn search_movie(c: &Client, local: &LocalMovie) -> tmdb::Result<Vec<Ca
 
 /// The name similarity, raised if one of the other titles fits better (e.g. "Precinct 99" for
 /// "Precinct Ninety-Nine").
-fn best_alternative(name: f64, local: &str, alternatives: &tmdb::AlternativeTitles) -> f64 {
+/// Alternative titles without the main title's sequel number are ignored: TMDB lists e.g. the
+/// first film's title among a sequel's.
+fn best_alternative(
+    name: f64,
+    local: &str,
+    main: &str,
+    alternatives: &tmdb::AlternativeTitles,
+) -> f64 {
+    let wanted = numbers(&normalize(main));
     alternatives
         .iter()
+        .filter(|t| numbers(&normalize(t)) == wanted)
         .map(|t| similarity(local, t))
         .fold(name, f64::max)
 }
@@ -404,14 +492,38 @@ pub struct Config {
 }
 
 /// A TMDB client from the saved settings, or None if no token is set.
-pub async fn client(pool: &SqlitePool, cfg: &Config) -> Result<Option<Client>> {
+/// Whether a metadata language looks like `en` or `en-US`.
+pub fn valid_language(l: &str) -> bool {
+    let b = l.as_bytes();
+    (b.len() == 2 || b.len() == 5 && b[2] == b'-' && b[3..].iter().all(u8::is_ascii_uppercase))
+        && b[..2].iter().all(u8::is_ascii_lowercase)
+}
+
+/// A TMDB client, if a token is set, speaking the library's metadata language (or the
+/// server-wide one).
+pub async fn client(
+    pool: &SqlitePool,
+    cfg: &Config,
+    library_id: Option<i64>,
+) -> Result<Option<Client>> {
     let token: Option<String> = crate::db::get_setting(pool, SETTING_TOKEN).await?;
     let Some(token) = token.filter(|t| !t.trim().is_empty()) else {
         return Ok(None);
     };
-    let lang: String = crate::db::get_setting(pool, SETTING_LANGUAGE)
-        .await?
-        .unwrap_or_else(|| DEFAULT_LANGUAGE.into());
+    let own: Option<String> = match library_id {
+        Some(id) => sqlx::query_scalar("SELECT metadata_language FROM libraries WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+            .flatten(),
+        None => None,
+    };
+    let lang: String = match own {
+        Some(l) => l,
+        None => crate::db::get_setting(pool, SETTING_LANGUAGE)
+            .await?
+            .unwrap_or_else(|| DEFAULT_LANGUAGE.into()),
+    };
     Ok(Some(Client::new(cfg.endpoints.clone(), &token, &lang)?))
 }
 
@@ -669,6 +781,7 @@ pub async fn apply_movie(
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Subject {
     pub id: i64,
+    pub library_id: Option<i64>,
     pub title: String,
     pub year: Option<i64>,
     pub ids: String,
@@ -769,16 +882,25 @@ pub async fn clear_metadata(pool: &SqlitePool, tv: bool, id: i64) -> Result<()> 
 }
 
 async fn local_show(pool: &SqlitePool, s: &Subject) -> Result<LocalShow> {
-    let episodes: Vec<(i64, i64)> = sqlx::query_as(
-        "SELECT season, episode FROM items WHERE show_id = ? AND season IS NOT NULL AND episode IS NOT NULL",
+    let rows: Vec<(i64, i64, Option<String>)> = sqlx::query_as(
+        "SELECT season, episode, file_title FROM items
+         WHERE show_id = ? AND season IS NOT NULL AND episode IS NOT NULL",
     )
     .bind(s.id)
     .fetch_all(pool)
     .await?;
+    let episode_titles = rows
+        .iter()
+        .filter_map(|(season, _, t)| {
+            let t = t.as_deref()?;
+            (!placeholder_title(t)).then(|| (*season, t.to_owned()))
+        })
+        .collect();
     Ok(LocalShow {
         title: s.title.clone(),
         year: s.year,
-        episodes,
+        episodes: rows.iter().map(|(s, e, _)| (*s, *e)).collect(),
+        episode_titles,
     })
 }
 
@@ -843,7 +965,7 @@ pub async fn identify_one(
 /// identify by.
 macro_rules! subject_cols {
     () => {
-        "id, COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.title') END, file_title, title) AS title,
+        "id, library_id, COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.title') END, file_title, title) AS title,
          COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.year') END, file_year) AS year,
          json_patch(CASE WHEN ?1 THEN COALESCE(json_extract(nfo, '$.ids'), '{}') ELSE '{}' END, file_ids) AS ids,
          match_status, tmdb_id, meta IS NOT NULL AS has_meta"
@@ -903,32 +1025,39 @@ pub async fn identify_library(
         .bind(library_id)
         .fetch_one(pool)
         .await?;
-    let tv = kind == "tv";
-    let all = subjects(pool, tv, library_id).await?;
-    // Matched shows with episodes that have no metadata yet (new episodes since the last fetch).
-    let stale_shows: BTreeSet<i64> = if tv {
-        sqlx::query_scalar(
-            "SELECT DISTINCT show_id FROM items WHERE library_id = ? AND meta IS NULL AND show_id IS NOT NULL",
-        )
-        .bind(library_id)
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .collect()
-    } else {
-        BTreeSet::new()
+    // Mixed libraries hold both: series first, then movies.
+    let kinds: &[bool] = match kind.as_str() {
+        "tv" => &[true],
+        "movies" => &[false],
+        _ => &[true, false],
     };
-    let todo: Vec<&Subject> = all
-        .iter()
-        .filter(|s| match s.match_status.as_str() {
-            "pending" => true,
-            "matched" => refresh || !s.has_meta || stale_shows.contains(&s.id),
-            _ => false,
-        })
-        .collect();
+    // Matched shows with episodes that have no metadata yet (new episodes since the last fetch).
+    let stale_shows: BTreeSet<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT show_id FROM items WHERE library_id = ? AND meta IS NULL AND show_id IS NOT NULL",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+    let mut todo: Vec<(bool, Subject)> = vec![];
+    for &tv in kinds {
+        todo.extend(
+            subjects(pool, tv, library_id)
+                .await?
+                .into_iter()
+                .filter(|s| match s.match_status.as_str() {
+                    "pending" => true,
+                    "matched" => refresh || !s.has_meta || (tv && stale_shows.contains(&s.id)),
+                    _ => false,
+                })
+                .map(|s| (tv, s)),
+        );
+    }
     *ctl.total.lock().unwrap() = Some(todo.len());
     let mut stats = Stats::default();
-    for (i, s) in todo.iter().enumerate() {
+    for (i, (tv, s)) in todo.iter().enumerate() {
+        let tv = *tv;
         if ctl.cancel.load(Ordering::Relaxed) {
             return Err(Cancelled.into());
         }
@@ -1004,6 +1133,8 @@ mod tests {
         // Subtitles, small words, sequel numbers.
         assert!(similarity("Lost Harbour 2", "Lost Harbour 2: Back at Sea") >= 0.95);
         assert!(similarity("Lost Harbour 2", "Lost Harbour 3") < 0.6);
+        assert!(similarity("Lost Harbour", "Lost Harbour 2") < 0.75);
+        assert!(similarity("Ice Harbour", "Harbour of Ice") < 0.9);
         assert!(similarity("The Glow Requiem for Ada", "The Glow: A Requiem for Ada") >= 0.95);
     }
 
@@ -1023,6 +1154,30 @@ mod tests {
                 "tom field our"
             ]
         );
+    }
+
+    #[test]
+    fn episode_titles_fit() {
+        let local: Vec<(i64, String)> =
+            ["The Golden Key", "A Rainy Day", "Lost and Found", "Bonus"]
+                .iter()
+                .map(|t| (1, t.to_string()))
+                .collect();
+        let theirs = HashMap::from([(
+            1,
+            vec![
+                "A rainy day".to_owned(),
+                "The Golden Key".into(),
+                "Lost & Found".into(),
+                "Other".into(),
+            ],
+        )]);
+        assert_eq!(titles_fit(&local, &theirs), Some(0.75));
+        let other = HashMap::from([(1, vec!["X".to_owned(), "Y".into(), "Z".into()])]);
+        assert_eq!(titles_fit(&local, &other), Some(0.0));
+        assert_eq!(titles_fit(&local[..2], &theirs), None, "too few to tell");
+        assert!(placeholder_title("Episode 4") && placeholder_title("Avsnitt 12"));
+        assert!(!placeholder_title("Episode Four Thousand"));
     }
 
     #[test]
@@ -1082,6 +1237,11 @@ mod tests {
         );
         assert_eq!(decide(&[cand(1, 0.75), cand(2, 0.4)]), Decision::Review);
         assert_eq!(decide(&[cand(1, 0.6)]), Decision::Review);
+        assert_eq!(
+            decide(&[cand(1, 0.96), cand(2, 0.88)]),
+            Decision::Match(1, 0.96),
+            "exactly the margin"
+        );
         assert_eq!(decide(&[cand(1, 0.3)]), Decision::NotFound);
         assert_eq!(decide(&[]), Decision::NotFound);
     }

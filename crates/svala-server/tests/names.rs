@@ -127,3 +127,72 @@ async fn libraries_scanned_before_the_change_get_names_rederived() {
     .unwrap();
     assert_eq!((title.as_str(), season, episode), ("Episode 2", 1, 2));
 }
+
+#[tokio::test]
+async fn mixed_libraries_hold_series_and_movies() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    let sample = env
+        .root
+        .join("Movies/Some Film (2001)/Some.Film.2001.1080p.mkv");
+    let kids = env.root.join("Kids");
+    for f in [
+        "Loose Film.mkv",
+        "Boxed Film (2010)/boxed.mkv",
+        "A Collection/Alpha.Film.2005.mkv",
+        "A Collection/Beta_Film_2006.mkv",
+        "Parted Film/Parted.Film.cd1.mkv",
+        "Parted Film/Parted.Film.cd2.mkv",
+        "Cartoon/S01/Cartoon_S01E01_Pilot.mkv",
+        "Cartoon/Season 2 (5.1)/Unnumbered.mkv",
+    ] {
+        let p = kids.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::copy(&sample, &p).unwrap();
+    }
+    scan::scan(&env.pool, &kids, scan::LibKind::Mixed, 2)
+        .await
+        .unwrap();
+    let app = app(&env, false).await;
+
+    let movies = json_call(&app, "GET", "/api/v1/movies?limit=100", None).await;
+    let mut titles: Vec<(String, Option<i64>)> = movies["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["title"].as_str().unwrap().to_owned(), m["year"].as_i64()))
+        .filter(|(t, _)| t != "Some Film") // from the movies library set up for every test
+        .collect();
+    titles.sort();
+    assert_eq!(
+        titles,
+        [
+            ("Alpha Film".to_owned(), Some(2005)),
+            ("Beta Film".to_owned(), Some(2006)),
+            ("Boxed Film".to_owned(), Some(2010)),
+            ("Loose Film".to_owned(), None),
+            ("Parted Film".to_owned(), None),
+            ("Parted Film".to_owned(), None),
+        ]
+    );
+    let series = json_call(&app, "GET", "/api/v1/series?q=Cartoon", None).await;
+    assert_eq!(series["total"], 1);
+    let eps = json_call(
+        &app,
+        "GET",
+        &format!("/api/v1/series/{}/episodes", series["items"][0]["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(eps["total"], 2);
+    let libs = json_call(&app, "GET", "/api/v1/libraries", None).await;
+    let kids_lib = libs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["name"] == "Kids")
+        .unwrap();
+    assert_eq!(kids_lib["kind"], "mixed");
+}

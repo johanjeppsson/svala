@@ -102,18 +102,7 @@ fn stem_lower(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Season number of a season folder ("Season 1", "Season 01", "S01", "Specials").
-fn season_folder(name: &str) -> Option<i64> {
-    let n = name.trim().to_lowercase();
-    if n == "specials" || n == "extras season" {
-        return Some(0);
-    }
-    let digits = n
-        .strip_prefix("season")
-        .or_else(|| n.strip_prefix('s'))?
-        .trim_start_matches([' ', '_', '.', '-']);
-    digits.parse().ok()
-}
+use crate::names::season_folder;
 
 /// `season01-poster`, `season1`, `season-specials-poster`, `season-all-poster` (ignored).
 fn season_image(stem: &str) -> Option<i64> {
@@ -704,7 +693,9 @@ mod tests {
             ("Season 01", Some(1)),
             ("S03", Some(3)),
             ("Specials", Some(0)),
+            ("Season 2 (5.1)", Some(2)),
             ("Extras", None),
+            ("Salt", None),
         ] {
             assert_eq!(season_folder(name), n, "{name}");
         }

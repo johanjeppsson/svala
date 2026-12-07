@@ -22,6 +22,31 @@ pub fn season_episode(name: &str) -> Option<(i64, i64)> {
     Some((c[1].parse().ok()?, c[2].parse().ok()?))
 }
 
+/// Colons can't be in Windows file names, so "Title: Subtitle" is often saved as
+/// "Title_ Subtitle": put them back.
+fn colons(s: &str) -> String {
+    s.replace("_ ", ": ")
+}
+
+/// Season number of a season folder ("Season 1", "Season 01", "S01", "Specials",
+/// "Season 2 (5.1)").
+pub fn season_folder(name: &str) -> Option<i64> {
+    let n = name.trim().to_lowercase();
+    if n == "specials" || n == "extras season" {
+        return Some(0);
+    }
+    let rest = n
+        .strip_prefix("season")
+        .or_else(|| n.strip_prefix('s'))?
+        .trim_start_matches([' ', '_', '.', '-']);
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let after = rest[digits.len()..].trim_start();
+    if digits.is_empty() || !(after.is_empty() || after.starts_with(['(', '['])) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 /// Human title and optional year from a folder or file stem,
 /// e.g. `Some Show (2021)` → ("Some Show", 2021), `Some.Show.S01.720p.BluRay` → ("Some Show", None).
 pub fn title_year(raw: &str) -> (String, Option<i64>) {
@@ -46,7 +71,7 @@ pub fn title_year(raw: &str) -> (String, Option<i64>) {
             cut = cut.min(c.get(0).unwrap().start());
         }
     }
-    let title = s[..cut]
+    let title = colons(&s[..cut])
         .replace(['.', '_'], " ")
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -87,7 +112,7 @@ pub fn episode_title(stem: &str) -> Option<String> {
     let rest = Regex::new(r"(?i)^[-_ .]*E\d{1,3}\b")
         .unwrap()
         .replace(&rest, "");
-    let t = rest
+    let t = colons(&rest)
         .replace(['.', '_'], " ")
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -131,6 +156,14 @@ mod tests {
             ("Some Film".into(), Some(2012))
         );
         assert_eq!(title_year("Plainname"), ("Plainname".into(), None));
+        assert_eq!(
+            title_year("Made Up_ The Sequel"),
+            ("Made Up: The Sequel".into(), None)
+        );
+        assert_eq!(
+            title_year("Some_Show_S02E14_x265"),
+            ("Some Show".into(), None)
+        );
         assert_eq!(
             title_year("Some Film (2012) {tmdb-12345}"),
             ("Some Film".into(), Some(2012))

@@ -3,12 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
 
 use anyhow::Result;
 use futures_util::StreamExt;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tracing::{info, warn};
@@ -19,6 +20,65 @@ use crate::{artwork, db, names, nfo, probe};
 pub enum LibKind {
     Tv,
     Movies,
+    /// Series and movies side by side (see [`is_episode`]).
+    Mixed,
+}
+
+/// Whether a video in a mixed library is an episode: named `S01E02`-style, or inside a season
+/// folder. Anything else is a movie.
+fn is_episode(root: &Path, path: &Path) -> bool {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default();
+    if names::season_episode(&stem).is_some() {
+        return true;
+    }
+    path.strip_prefix(root)
+        .ok()
+        .and_then(Path::parent)
+        .is_some_and(|dir| {
+            dir.components()
+                .skip(1)
+                .any(|c| names::season_folder(&c.as_os_str().to_string_lossy()).is_some())
+        })
+}
+
+impl LibKind {
+    /// Whether this file is an episode (else a movie).
+    fn episode(self, root: &Path, path: &Path) -> bool {
+        match self {
+            LibKind::Tv => true,
+            LibKind::Movies => false,
+            LibKind::Mixed => is_episode(root, path),
+        }
+    }
+}
+
+/// Whether a movie's folder holds just this movie (named by the folder) rather than several
+/// (a collection, named by file). Parts like `cd1`/`cd2` count as one.
+fn own_folder(path: &Path) -> bool {
+    let Some(dir) = path.parent() else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    static PART: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)[ ._-]*(?:cd|part|pt|disc|disk)[ ._-]*\d+$").unwrap());
+    let titles: HashSet<String> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|e| VIDEO_EXT.contains(&e.to_string_lossy().to_lowercase().as_str()))
+        })
+        .filter_map(|p| {
+            p.file_stem()
+                .map(|s| PART.replace(&s.to_string_lossy(), "").into_owned())
+        })
+        .collect();
+    titles.len() <= 1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -189,7 +249,7 @@ fn show_folder(root: &Path, file: &Path) -> PathBuf {
 
 /// Bump to re-derive every file's names on the next scan (without re-probing), after changing
 /// how names are parsed.
-const NAMES_VERSION: i64 = 1;
+const NAMES_VERSION: i64 = 2;
 
 fn nfo_json(n: Option<nfo::Nfo>) -> Option<String> {
     n.and_then(|n| serde_json::to_string(&n).ok())
@@ -217,8 +277,8 @@ fn file_sources(kind: LibKind, root: &Path, path: &Path) -> db::Sources {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    match kind {
-        LibKind::Tv => {
+    if kind.episode(root, path) {
+        {
             let se = names::season_episode(&stem);
             let file_title = names::episode_title(&stem).unwrap_or_else(|| match se {
                 Some((_, e)) => format!("Episode {e}"),
@@ -233,13 +293,15 @@ fn file_sources(kind: LibKind, root: &Path, path: &Path) -> db::Sources {
                 nfo: nfo_json(nfo::read(&path.with_extension("nfo"))),
             }
         }
-        LibKind::Movies => {
+    } else {
+        {
             let nfo = nfo::read(&path.with_extension("nfo"))
                 .or_else(|| path.parent().and_then(|d| nfo::read(&d.join("movie.nfo"))));
-            // A movie in its own folder is named by the folder; a loose file by itself.
+            // A movie in its own folder is named by the folder; a loose file, or one of several in
+            // a folder, by itself.
             let raw = path
                 .parent()
-                .filter(|p| *p != root)
+                .filter(|p| *p != root && own_folder(path))
                 .and_then(|p| p.file_name())
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| stem.clone());
@@ -277,6 +339,7 @@ impl LibKind {
         match self {
             LibKind::Tv => "tv",
             LibKind::Movies => "movies",
+            LibKind::Mixed => "mixed",
         }
     }
 
@@ -284,6 +347,7 @@ impl LibKind {
         match s {
             "tv" => Some(LibKind::Tv),
             "movies" => Some(LibKind::Movies),
+            "mixed" => Some(LibKind::Mixed),
             _ => None,
         }
     }
@@ -421,20 +485,16 @@ pub async fn scan_library(
         };
         stats.probed += 1;
         let sidecars = serde_json::to_string(&sidecars)?;
-        let show_id = match kind {
-            LibKind::Tv => {
-                Some(ensure_show(pool, &show_folder(&root, &f.path), &mut show_cache).await?)
-            }
-            LibKind::Movies => None,
+        let episode = kind.episode(&root, &f.path);
+        let show_id = if episode {
+            Some(ensure_show(pool, &show_folder(&root, &f.path), &mut show_cache).await?)
+        } else {
+            None
         };
         db::upsert_item(
             pool,
             &db::NewItem {
-                kind: if kind == LibKind::Tv {
-                    "episode"
-                } else {
-                    "movie"
-                },
+                kind: if episode { "episode" } else { "movie" },
                 show_id,
                 sources: &sources,
                 path: &path,
@@ -472,11 +532,10 @@ pub async fn scan_library(
             if ctl.cancel.load(Ordering::Relaxed) {
                 return Err(Cancelled.into());
             }
-            let show_id = match kind {
-                LibKind::Tv => {
-                    Some(ensure_show(pool, &show_folder(&root, &p), &mut show_cache).await?)
-                }
-                LibKind::Movies => None,
+            let show_id = if kind.episode(&root, &p) {
+                Some(ensure_show(pool, &show_folder(&root, &p), &mut show_cache).await?)
+            } else {
+                None
             };
             db::update_item_sources(pool, &p.to_string_lossy(), show_id, &src).await?;
         }

@@ -178,8 +178,9 @@ fn ident_error(e: anyhow::Error) -> ApiError {
     }
 }
 
-pub async fn client(s: &AppState) -> ApiResult<tmdb::Client> {
-    identify::client(&s.pool, &s.jobs.identify)
+/// A TMDB client speaking the language of `library_id` (or the server-wide one).
+pub async fn client(s: &AppState, library_id: Option<i64>) -> ApiResult<tmdb::Client> {
+    identify::client(&s.pool, &s.jobs.identify, library_id)
         .await?
         .ok_or_else(|| provider_error(tmdb::Error::NoToken))
 }
@@ -284,8 +285,8 @@ async fn subject(s: &AppState, tv: bool, id: i64) -> ApiResult<identify::Subject
 }
 
 async fn set_manual(s: &AppState, tv: bool, id: i64, tmdb_id: i64) -> ApiResult<Match> {
-    subject(s, tv, id).await?;
-    let c = client(s).await?;
+    let subj = subject(s, tv, id).await?;
+    let c = client(s, subj.library_id).await?;
     // Check it exists (and is the right kind) before changing anything.
     let found = if tv {
         c.tv(tmdb_id).await.map(|_| ())
@@ -343,7 +344,7 @@ async fn unmatch(s: &AppState, tv: bool, id: i64) -> ApiResult<Match> {
 
 async fn reidentify(s: &AppState, tv: bool, id: i64) -> ApiResult<Match> {
     let subj = subject(s, tv, id).await?;
-    let c = client(s).await?;
+    let c = client(s, subj.library_id).await?;
     identify::identify_one(&s.pool, &c, &s.jobs.identify, tv, &subj)
         .await
         .map_err(ident_error)?;
@@ -352,12 +353,12 @@ async fn reidentify(s: &AppState, tv: bool, id: i64) -> ApiResult<Match> {
 }
 
 async fn search(s: &AppState, tv: bool, id: i64, q: CandidateQuery) -> ApiResult<CandidateList> {
-    subject(s, tv, id).await?;
+    let subj = subject(s, tv, id).await?;
     let query = q.query.trim();
     if query.is_empty() {
         return Err(ApiError::bad_request("query must not be empty."));
     }
-    let c = client(s).await?;
+    let c = client(s, subj.library_id).await?;
     let cfg = &s.jobs.identify;
     let items: Vec<Candidate> = if tv {
         c.search_tv(query, q.year)
@@ -631,7 +632,9 @@ pub async fn match_summary(
         matched: n("matched"),
         review: n("review"),
         not_found: n("not_found"),
-        provider_configured: identify::client(&s.pool, &s.jobs.identify).await?.is_some(),
+        provider_configured: identify::client(&s.pool, &s.jobs.identify, None)
+            .await?
+            .is_some(),
     }))
 }
 
@@ -662,7 +665,7 @@ pub async fn identify_library(
     db::library(&s.pool, id, Access::ALL)
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Library {id} does not exist.")))?;
-    client(&s).await?;
+    client(&s, Some(id)).await?;
     let refresh = body.is_some_and(|b| b.refresh);
     let job = s.jobs.enqueue_identify(id, "manual", refresh).await?;
     let location = format!("/api/v1/system/jobs/{}", job.id);

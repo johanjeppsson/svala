@@ -11,7 +11,14 @@
   let path = $state('/');
   let kind = $state<S['LibraryKind']>('tv');
   let name = $state('');
+  let language = $state('');
   let error = $state('');
+  let editing = $state<S['Library'] | null>(null);
+  let editName = $state('');
+  let editLanguage = $state('');
+  let editError = $state('');
+
+  const KIND: Record<S['LibraryKind'], string> = { tv: 'TV', movies: 'Movies', mixed: 'Mixed' };
 
   async function load() {
     try {
@@ -35,12 +42,43 @@
   async function add(e: SubmitEvent) {
     e.preventDefault();
     try {
-      const lib = await api(() => client.POST('/api/v1/libraries', { body: { path, kind, name: name.trim() || null } }));
+      const lib = await api(() => client.POST('/api/v1/libraries', {
+          body: { path, kind, name: name.trim() || null, metadata_language: language.trim() || null },
+        }));
       toast(`Added ${lib.name}. Scanning…`);
       adding = false;
       load();
     } catch (x) {
       error = errorMessage(x);
+    }
+  }
+
+  function edit(l: S['Library']) {
+    editing = l;
+    editName = l.name;
+    editLanguage = l.metadata_language ?? '';
+    editError = '';
+  }
+
+  async function saveEdit(e: SubmitEvent) {
+    e.preventDefault();
+    const l = editing!;
+    const lang = editLanguage.trim() || null;
+    try {
+      await api(() =>
+        client.PATCH('/api/v1/libraries/{id}', {
+          params: { path: { id: l.id } },
+          body: {
+            ...(editName.trim() !== l.name ? { name: editName.trim() } : {}),
+            ...(lang !== (l.metadata_language ?? null) ? { metadata_language: lang } : {}),
+          },
+        }),
+      );
+      toast(lang !== (l.metadata_language ?? null) ? `Saved. Fetching ${l.name}'s metadata again…` : 'Saved');
+      editing = null;
+      load();
+    } catch (x) {
+      editError = errorMessage(x);
     }
   }
 
@@ -77,7 +115,8 @@
     {#each libraries as l (l.id)}
       {@const job = l.active_scan_job_id ? jobs[l.id] : null}
       <tr>
-        <td><b>{l.name}</b> <span class="badge">{l.kind === 'tv' ? 'TV' : 'Movies'}</span></td>
+        <td><b>{l.name}</b> <span class="badge">{KIND[l.kind]}</span>
+          {#if l.metadata_language}<span class="badge">{l.metadata_language}</span>{/if}</td>
         <td class="dim small">{l.path}</td>
         <td>{l.item_count}</td>
         <td class="small">
@@ -88,6 +127,7 @@
         </td>
         <td class="hstack">
           <button class="ghost" disabled={!!job} onclick={() => scan(l)}>Scan now</button>
+          <button class="ghost" onclick={() => edit(l)}>Edit</button>
           <button class="danger" onclick={() => remove(l)}>Remove</button>
         </td>
       </tr>
@@ -106,12 +146,34 @@
       <select bind:value={kind}>
         <option value="tv">TV shows (one folder per show)</option>
         <option value="movies">Movies</option>
+        <option value="mixed">Mixed: series and movies together</option>
       </select>
     </label>
     <label class="field">Name (optional, defaults to the folder name)<input bind:value={name} maxlength="60" /></label>
+    <label class="field">Metadata language (optional)
+      <input bind:value={language} placeholder="Server default" style="width:160px" />
+      <span class="dim small">For a folder named in another language, e.g. <code>sv-SE</code> for Swedish titles.</span>
+    </label>
     <div class="err">{error}</div>
     <div class="hstack"><span class="spacer"></span>
       <button class="ghost" type="button" onclick={() => (adding = false)}>Cancel</button>
       <button>Add and scan</button></div>
+  </form>
+</Modal>
+
+<Modal open={!!editing} title="Edit library" onclose={() => (editing = null)} width={480}>
+  <form class="stack" onsubmit={saveEdit}>
+    <label class="field">Name<input bind:value={editName} maxlength="60" /></label>
+    <label class="field">Metadata language
+      <input bind:value={editLanguage} placeholder="Server default" style="width:160px" />
+      <span class="dim small">
+        Language of titles and plots from TMDB, and of the names searched for. Leave empty to use the server default
+        (Settings). Changing it fetches this library's metadata again.
+      </span>
+    </label>
+    <div class="err">{editError}</div>
+    <div class="hstack"><span class="spacer"></span>
+      <button class="ghost" type="button" onclick={() => (editing = null)}>Cancel</button>
+      <button>Save</button></div>
   </form>
 </Modal>
