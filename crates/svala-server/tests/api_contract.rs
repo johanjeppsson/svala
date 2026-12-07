@@ -187,3 +187,27 @@ fn every_non_public_operation_requires_auth() {
         );
     }
 }
+
+#[test]
+fn every_ref_resolves() {
+    fn walk(v: &serde_json::Value, spec: &serde_json::Value, at: &str) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let Some(r) = m.get("$ref").and_then(|r| r.as_str()) {
+                    let ptr = r.strip_prefix('#').expect("only local refs");
+                    assert!(spec.pointer(ptr).is_some(), "{at}: dangling $ref {r}");
+                }
+                for (k, x) in m {
+                    walk(x, spec, &format!("{at}/{k}"));
+                }
+            }
+            serde_json::Value::Array(a) => a
+                .iter()
+                .enumerate()
+                .for_each(|(i, x)| walk(x, spec, &format!("{at}/{i}"))),
+            _ => {}
+        }
+    }
+    let spec = spec();
+    walk(&spec, &spec, "");
+}

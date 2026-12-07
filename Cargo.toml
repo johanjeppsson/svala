@@ -6,3 +6,11 @@ members = ["crates/*"]
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/johanjeppsson/svala"
+
+# Smaller debug builds: line tables are enough for backtraces, and dependency debug info is rarely
+# needed. Keeps target/ from growing by gigabytes.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

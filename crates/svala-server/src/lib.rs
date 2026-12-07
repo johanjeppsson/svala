@@ -13,3 +13,4 @@ pub mod scan;
 pub mod stream;
 pub mod subs;
 pub mod watch;
+pub mod web;

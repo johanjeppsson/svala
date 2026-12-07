@@ -15,7 +15,6 @@ pub mod watch;
 use std::sync::Arc;
 
 use axum::Json;
-use axum::response::Html;
 use axum::routing::{delete, get, post, put};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -102,6 +101,8 @@ impl utoipa::Modify for SecuritySchemes {
         license(name = "AGPL-3.0-or-later", identifier = "AGPL-3.0-or-later"),
     ),
     modifiers(&SecuritySchemes),
+    // Referenced only from query parameters, which utoipa doesn't collect automatically.
+    components(schemas(crate::stream::VideoOut, crate::stream::AudioOut)),
     paths(
         auth::setup,
         auth::list_profiles,
@@ -241,11 +242,7 @@ pub fn router(state: AppState) -> axum::Router {
         .layer(axum::middleware::from_fn(error::normalize_errors));
 
     axum::Router::new()
-        .route(
-            "/",
-            get(|| async { Html(include_str!("../../web/index.html")) }),
-        )
         .nest("/api/v1", api)
-        .fallback(error::unknown_route)
+        .fallback(crate::web::serve)
         .with_state(state)
 }

@@ -3016,6 +3016,13 @@
   },
   "components": {
     "schemas": {
+      "AudioOut": {
+        "type": "string",
+        "enum": [
+          "copy",
+          "aac"
+        ]
+      },
       "AudioStream": {
         "type": "object",
         "description": "An audio stream in the file.",
@@ -4791,6 +4798,13 @@
             "minimum": 0
           }
         }
+      },
+      "VideoOut": {
+        "type": "string",
+        "enum": [
+          "copy",
+          "h264"
+        ]
       }
     },
     "securitySchemes": {

@@ -1,0 +1,24 @@
+{
+  "name": "svala-web",
+  "private": true,
+  "version": "0.1.0",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "gen": "openapi-typescript ../docs/openapi.json -o src/lib/api/schema.d.ts",
+    "dev": "npm run gen && vite",
+    "build": "npm run gen && vite build",
+    "check": "npm run gen && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "openapi-typescript": "^7.13.0",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "5.9",
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "openapi-fetch": "^0.17.0"
+  }
+}
