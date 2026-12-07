@@ -18,7 +18,13 @@ pub struct Report {
 }
 
 pub async fn build(pool: &SqlitePool, caps: &ClientCaps) -> Result<Report> {
-    let mut r = Report { client: caps.name.clone(), total: 0, unprobed: 0, modes: BTreeMap::new(), causes: BTreeMap::new() };
+    let mut r = Report {
+        client: caps.name.clone(),
+        total: 0,
+        unprobed: 0,
+        modes: BTreeMap::new(),
+        causes: BTreeMap::new(),
+    };
     for item in db::all_items(pool).await? {
         r.total += 1;
         let Some(media) = item.media() else {
@@ -40,10 +46,19 @@ impl Report {
             println!("  {:<24} {:>6}  {:>5.1}%", mode.label(), n, pct(*n));
         }
         if self.unprobed > 0 {
-            println!("  {:<24} {:>6}  {:>5.1}%", "Not probed (errors)", self.unprobed, pct(self.unprobed));
+            println!(
+                "  {:<24} {:>6}  {:>5.1}%",
+                "Not probed (errors)",
+                self.unprobed,
+                pct(self.unprobed)
+            );
         }
         println!("\nWhy (top causes):");
-        let mut causes: Vec<_> = self.causes.iter().filter(|((m, _), _)| *m != Mode::DirectPlay).collect();
+        let mut causes: Vec<_> = self
+            .causes
+            .iter()
+            .filter(|((m, _), _)| *m != Mode::DirectPlay)
+            .collect();
         causes.sort_by(|a, b| b.1.cmp(a.1));
         for ((mode, cause), n) in causes.into_iter().take(15) {
             println!("  {n:>6}  [{}] {cause}", mode.label());
@@ -57,7 +72,13 @@ impl Report {
         m.insert("unprobed".into(), self.unprobed.into());
         m.insert(
             "modes".into(),
-            serde_json::to_value(self.modes.iter().map(|(k, v)| (k.label(), *v)).collect::<BTreeMap<_, _>>()).unwrap(),
+            serde_json::to_value(
+                self.modes
+                    .iter()
+                    .map(|(k, v)| (k.label(), *v))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .unwrap(),
         );
         m.insert(
             "causes".into(),

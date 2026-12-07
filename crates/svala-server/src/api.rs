@@ -15,14 +15,16 @@ use tower_http::services::ServeFile;
 
 use crate::plan::{self, ClientCaps, Mode, Plan};
 use crate::probe::MediaInfo;
-use crate::stream::{self, AudioOut, Limits, SubCache, SubSource, VideoOut};
+use crate::stream::{self, AudioOut, Limits, SidecarCache, VideoOut};
+use crate::subs::{self, SubStore};
 use crate::{db, report};
 
 #[derive(Clone)]
 pub struct AppState {
     pub pool: SqlitePool,
     pub limits: Limits,
-    pub subs: SubCache,
+    pub sidecars: SidecarCache,
+    pub subs: std::sync::Arc<SubStore>,
 }
 
 pub struct AppError(StatusCode, String);
@@ -47,7 +49,10 @@ type R<T> = Result<T, AppError>;
 
 pub fn router(state: AppState) -> axum::Router {
     axum::Router::new()
-        .route("/", get(|| async { Html(include_str!("../web/index.html")) }))
+        .route(
+            "/",
+            get(|| async { Html(include_str!("../web/index.html")) }),
+        )
         .route("/api/shows", get(shows))
         .route("/api/shows/{id}/episodes", get(episodes))
         .route("/api/movies", get(movies))
@@ -56,6 +61,8 @@ pub fn router(state: AppState) -> axum::Router {
         .route("/api/items/{id}/stream", get(stream_item))
         .route("/api/items/{id}/subs/{key}", get(subtitle))
         .route("/api/report/{profile}", get(report_json))
+        .route("/api/jobs", get(jobs))
+        .route("/api/settings", get(get_settings).patch(patch_settings))
         .with_state(state)
 }
 
@@ -84,9 +91,15 @@ fn summary(r: &db::ItemRow) -> ItemSummary {
         episode: r.episode,
         year: r.year,
         plot: r.plot.clone(),
-        file_name: PathBuf::from(&r.path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+        file_name: PathBuf::from(&r.path)
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default(),
         duration: media.as_ref().and_then(|m| m.duration),
-        video: media.as_ref().and_then(|m| m.video.as_ref()).map(|v| format!("{} {}p", plan::pretty_codec(&v.codec), v.height)),
+        video: media
+            .as_ref()
+            .and_then(|m| m.video.as_ref())
+            .map(|v| format!("{} {}p", plan::pretty_codec(&v.codec), v.height)),
         error: r.probe_error.clone(),
     }
 }
@@ -96,11 +109,19 @@ async fn shows(State(s): State<AppState>) -> R<Json<Vec<db::ShowRow>>> {
 }
 
 async fn episodes(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Vec<ItemSummary>>> {
-    Ok(Json(db::episodes(&s.pool, id).await?.iter().map(summary).collect()))
+    Ok(Json(
+        db::episodes(&s.pool, id)
+            .await?
+            .iter()
+            .map(summary)
+            .collect(),
+    ))
 }
 
 async fn movies(State(s): State<AppState>) -> R<Json<Vec<ItemSummary>>> {
-    Ok(Json(db::movies(&s.pool).await?.iter().map(summary).collect()))
+    Ok(Json(
+        db::movies(&s.pool).await?.iter().map(summary).collect(),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -137,9 +158,9 @@ struct PlanResponse {
     duration: Option<f64>,
     audio_tracks: Vec<Track>,
     subtitles: Vec<SubOption>,
+    /// Embedded subtitles already extracted (otherwise the first load can take a while).
+    subtitles_ready: bool,
 }
-
-const TEXT_SUBS: &[&str] = &["subrip", "ass", "ssa", "mov_text", "webvtt", "text"];
 
 fn lang_label(l: Option<&str>) -> String {
     match l {
@@ -155,11 +176,20 @@ fn lang_label(l: Option<&str>) -> String {
 
 async fn load(s: &AppState, id: i64) -> R<(db::ItemRow, MediaInfo)> {
     let row = db::item(&s.pool, id).await?.ok_or_else(not_found)?;
-    let media = row.media().ok_or_else(|| AppError(StatusCode::UNPROCESSABLE_ENTITY, "item could not be probed".into()))?;
+    let media = row.media().ok_or_else(|| {
+        AppError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "item could not be probed".into(),
+        )
+    })?;
     Ok((row, media))
 }
 
-async fn plan_item(State(s): State<AppState>, Path(id): Path<i64>, Json(req): Json<PlanRequest>) -> R<Json<PlanResponse>> {
+async fn plan_item(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<PlanRequest>,
+) -> R<Json<PlanResponse>> {
     let (row, media) = load(&s, id).await?;
     let p = plan::plan(&media, &req.caps, req.audio);
     let url = match p.mode {
@@ -167,7 +197,10 @@ async fn plan_item(State(s): State<AppState>, Path(id): Path<i64>, Json(req): Js
         _ => {
             let v = if p.video_copy { "copy" } else { "h264" };
             let a = if p.audio_copy { "copy" } else { "aac" };
-            let audio = p.audio_index.map(|i| format!("&audio={i}")).unwrap_or_default();
+            let audio = p
+                .audio_index
+                .map(|i| format!("&audio={i}"))
+                .unwrap_or_default();
             format!("/api/items/{id}/stream?v={v}&a={a}{audio}")
         }
     };
@@ -182,7 +215,10 @@ async fn plan_item(State(s): State<AppState>, Path(id): Path<i64>, Json(req): Js
                 lang_label(a.language.as_deref()),
                 plan::pretty_codec(&a.codec),
                 a.channels,
-                a.title.as_deref().map(|t| format!(" ({t})")).unwrap_or_default()
+                a.title
+                    .as_deref()
+                    .map(|t| format!(" ({t})"))
+                    .unwrap_or_default()
             ),
             default: a.default,
         })
@@ -192,7 +228,12 @@ async fn plan_item(State(s): State<AppState>, Path(id): Path<i64>, Json(req): Js
     for (n, sc) in row.sidecars().iter().enumerate() {
         subtitles.push(SubOption {
             key: format!("x{n}"),
-            label: format!("{}{} (external {})", lang_label(sc.language.as_deref()), if sc.forced { " forced" } else { "" }, sc.format.to_uppercase()),
+            label: format!(
+                "{}{} (external {})",
+                lang_label(sc.language.as_deref()),
+                if sc.forced { " forced" } else { "" },
+                sc.format.to_uppercase()
+            ),
             language: sc.language.clone(),
             url: Some(format!("/api/items/{id}/subs/x{n}")),
             note: None,
@@ -200,24 +241,31 @@ async fn plan_item(State(s): State<AppState>, Path(id): Path<i64>, Json(req): Js
         });
     }
     for st in &media.subtitles {
-        let text = TEXT_SUBS.contains(&st.codec.as_str());
+        let text = subs::is_text(st);
         subtitles.push(SubOption {
             key: format!("e{}", st.index),
             label: format!(
                 "{}{}{} (embedded {})",
                 lang_label(st.language.as_deref()),
                 if st.forced { " forced" } else { "" },
-                st.title.as_deref().map(|t| format!(" – {t}")).unwrap_or_default(),
+                st.title
+                    .as_deref()
+                    .map(|t| format!(" – {t}"))
+                    .unwrap_or_default(),
                 plan::pretty_codec(&st.codec)
             ),
             language: st.language.clone(),
             url: text.then(|| format!("/api/items/{id}/subs/e{}", st.index)),
-            note: (!text).then(|| "Image subtitle: not yet supported in the browser (OCR planned).".into()),
+            note: (!text)
+                .then(|| "Image subtitle: not yet supported in the browser (OCR planned).".into()),
             default: st.default,
         });
     }
 
+    let subtitles_ready = s.subs.is_ready(&row);
+    s.subs.prefetch(row.clone(), media.clone());
     Ok(Json(PlanResponse {
+        subtitles_ready,
         item: summary(&row),
         restart_to_seek: p.mode != Mode::DirectPlay,
         duration: media.duration,
@@ -230,10 +278,15 @@ async fn plan_item(State(s): State<AppState>, Path(id): Path<i64>, Json(req): Js
 
 async fn file(State(s): State<AppState>, Path(id): Path<i64>, req: Request) -> R<Response> {
     let row = db::item(&s.pool, id).await?.ok_or_else(not_found)?;
-    let mut resp = ServeFile::new(&row.path).oneshot(req).await?.into_response();
+    s.limits.touch_direct_play();
+    let mut resp = ServeFile::new(&row.path)
+        .oneshot(req)
+        .await?
+        .into_response();
     // Browsers don't know video/x-matroska but can often play it as webm-like; keep the guess for others.
     if row.path.to_ascii_lowercase().ends_with(".m4v") {
-        resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
+        resp.headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
     }
     Ok(resp)
 }
@@ -247,34 +300,96 @@ struct StreamQuery {
     t: f64,
 }
 
-async fn stream_item(State(s): State<AppState>, Path(id): Path<i64>, Query(q): Query<StreamQuery>) -> R<Response> {
+async fn stream_item(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<StreamQuery>,
+) -> R<Response> {
     let (row, media) = load(&s, id).await?;
-    let sem = if q.v == VideoOut::H264 { &s.limits.transcode } else { &s.limits.remux };
+    let sem = if q.v == VideoOut::H264 {
+        &s.limits.transcode
+    } else {
+        &s.limits.remux
+    };
     let permit = sem.clone().try_acquire_owned().map_err(|_| {
-        AppError(StatusCode::SERVICE_UNAVAILABLE, "Too many concurrent streams of this kind; try again shortly.".into())
+        AppError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Too many concurrent streams of this kind; try again shortly.".into(),
+        )
     })?;
-    let audio_index = q.audio.or_else(|| plan::default_audio(&media).map(|a| a.index));
-    let args = stream::ffmpeg_args(std::path::Path::new(&row.path), &media, q.v, q.a, audio_index, q.t.max(0.0));
+    let audio_index = q
+        .audio
+        .or_else(|| plan::default_audio(&media).map(|a| a.index));
+    let args = stream::ffmpeg_args(
+        std::path::Path::new(&row.path),
+        &media,
+        q.v,
+        q.a,
+        audio_index,
+        q.t.max(0.0),
+    );
     tracing::info!(id, ?q.v, ?q.a, t = q.t, "starting ffmpeg stream");
     Ok(stream::stream_response(args, permit)?)
 }
 
 async fn subtitle(State(s): State<AppState>, Path((id, key)): Path<(i64, String)>) -> R<Response> {
     let row = db::item(&s.pool, id).await?.ok_or_else(not_found)?;
-    let src = if let Some(n) = key.strip_prefix('x') {
+    let vtt = if let Some(n) = key.strip_prefix('x') {
         let n: usize = n.parse().map_err(|_| not_found())?;
         let sc = row.sidecars().into_iter().nth(n).ok_or_else(not_found)?;
-        SubSource::Sidecar { path: sc.path.into() }
+        s.sidecars
+            .get_or_convert(sc.path.into())
+            .await?
+            .as_ref()
+            .clone()
     } else if let Some(i) = key.strip_prefix('e') {
-        SubSource::Embedded { path: row.path.clone().into(), index: i.parse().map_err(|_| not_found())? }
+        let index: u32 = i.parse().map_err(|_| not_found())?;
+        let media = row.media().ok_or_else(not_found)?;
+        s.subs.get(&row, &media, index).await?
     } else {
         return Err(not_found());
     };
-    let vtt = s.subs.get_or_convert(format!("{id}/{key}"), src).await?;
-    Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], vtt.as_ref().clone()).into_response())
+    Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], vtt).into_response())
 }
 
-async fn report_json(State(s): State<AppState>, Path(profile): Path<String>) -> R<Json<BTreeMap<String, serde_json::Value>>> {
+#[derive(Serialize, Deserialize, Default)]
+struct Settings {
+    /// Pre-extract embedded subtitles in the background (default on).
+    background_subtitle_extraction: Option<bool>,
+}
+
+async fn get_settings(State(s): State<AppState>) -> Json<Settings> {
+    Json(Settings {
+        background_subtitle_extraction: Some(s.subs.background_enabled()),
+    })
+}
+
+/// Partial update: only the fields present in the body are changed.
+async fn patch_settings(State(s): State<AppState>, Json(new): Json<Settings>) -> R<Json<Settings>> {
+    if let Some(on) = new.background_subtitle_extraction {
+        db::set_setting(&s.pool, subs::SETTING_BACKGROUND, &on).await?;
+        s.subs.set_background_enabled(on);
+        tracing::info!(on, "background subtitle extraction switched");
+    }
+    Ok(get_settings(State(s)).await)
+}
+
+async fn jobs(State(s): State<AppState>) -> Json<serde_json::Value> {
+    let p = s.subs.progress.lock().unwrap().clone();
+    Json(serde_json::json!({
+        "subtitle_extraction": p,
+        "streams": {
+            "transcodes_free": s.limits.transcode.available_permits(),
+            "remux_free": s.limits.remux.available_permits(),
+            "playback_idle": s.limits.playback_idle(),
+        }
+    }))
+}
+
+async fn report_json(
+    State(s): State<AppState>,
+    Path(profile): Path<String>,
+) -> R<Json<BTreeMap<String, serde_json::Value>>> {
     let caps = plan::builtin_profile(&profile).ok_or_else(not_found)?;
     Ok(Json(report::build(&s.pool, &caps).await?.to_json()))
 }

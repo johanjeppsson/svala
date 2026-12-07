@@ -82,7 +82,14 @@ pub fn container_of(path: &Path) -> String {
 
 pub async fn probe(path: &Path) -> Result<MediaInfo> {
     let fut = tokio::process::Command::new("ffprobe")
-        .args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"])
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_streams",
+            "-show_format",
+        ])
         .arg(path)
         .kill_on_drop(true)
         .output();
@@ -90,7 +97,10 @@ pub async fn probe(path: &Path) -> Result<MediaInfo> {
         .await
         .context("ffprobe timed out")??;
     if !out.status.success() {
-        bail!("ffprobe failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "ffprobe failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     let json: Value = serde_json::from_slice(&out.stdout)?;
     Ok(parse_probe(&json, container_of(path)))
