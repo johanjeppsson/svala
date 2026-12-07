@@ -50,6 +50,10 @@ pub struct Settings {
     pub max_transcodes: u32,
     /// Most remux / audio-only conversions at once. These are light: mostly reading and repackaging.
     pub max_remux: u32,
+    /// Use titles, plots and ids from NFO files next to the media (default: true). Off means
+    /// names come from file and folder names only (and, once identified, from the metadata
+    /// provider). Applies immediately, without a rescan.
+    pub use_nfo_metadata: bool,
 }
 
 /// Partial settings update: only fields present are changed.
@@ -63,6 +67,7 @@ pub struct SettingsPatch {
     pub max_transcodes: Option<u32>,
     /// 1–64.
     pub max_remux: Option<u32>,
+    pub use_nfo_metadata: Option<bool>,
 }
 
 /// Get server settings.
@@ -84,6 +89,7 @@ pub async fn get_settings(
         library_scan_interval_minutes: crate::jobs::scan_interval_minutes(&s.pool).await?,
         max_transcodes: s.limits.transcode.max() as u32,
         max_remux: s.limits.remux.max() as u32,
+        use_nfo_metadata: db::use_nfo(&s.pool).await?,
     }))
 }
 
@@ -138,6 +144,11 @@ pub async fn patch_settings(
     if let Some(n) = patch.max_remux {
         db::set_setting(&s.pool, SETTING_MAX_REMUX, &n).await?;
         s.limits.remux.set_max(n as usize);
+    }
+    if let Some(on) = patch.use_nfo_metadata {
+        db::set_setting(&s.pool, db::SETTING_USE_NFO, &on).await?;
+        db::refresh_display(&s.pool, on).await?;
+        tracing::info!(on, "NFO metadata switched");
     }
     if let Some(on) = patch.background_subtitle_extraction {
         db::set_setting(&s.pool, subs::SETTING_BACKGROUND, &on).await?;

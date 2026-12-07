@@ -187,6 +187,76 @@ fn show_folder(root: &Path, file: &Path) -> PathBuf {
     }
 }
 
+/// Bump to re-derive every file's names on the next scan (without re-probing), after changing
+/// how names are parsed.
+const NAMES_VERSION: i64 = 1;
+
+fn nfo_json(n: Option<nfo::Nfo>) -> Option<String> {
+    n.and_then(|n| serde_json::to_string(&n).ok())
+}
+
+/// What a show folder's name (and `tvshow.nfo`, if any) says. Blocking: reads the NFO.
+fn show_sources(folder: &Path) -> db::Sources {
+    let raw = folder
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (file_title, file_year) = names::title_year(&raw);
+    db::Sources {
+        file_title,
+        file_year,
+        file_ids: ids_json(&names::ids(&raw)),
+        nfo: nfo_json(nfo::read(&folder.join("tvshow.nfo"))),
+        ..Default::default()
+    }
+}
+
+/// What a video file's name (and its NFO, if any) says. Blocking: reads the NFO.
+fn file_sources(kind: LibKind, root: &Path, path: &Path) -> db::Sources {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match kind {
+        LibKind::Tv => {
+            let se = names::season_episode(&stem);
+            let file_title = names::episode_title(&stem).unwrap_or_else(|| match se {
+                Some((_, e)) => format!("Episode {e}"),
+                None => names::title_year(&stem).0,
+            });
+            db::Sources {
+                file_title,
+                file_year: None,
+                file_ids: ids_json(&names::ids(&stem)),
+                file_season: se.map(|x| x.0),
+                file_episode: se.map(|x| x.1),
+                nfo: nfo_json(nfo::read(&path.with_extension("nfo"))),
+            }
+        }
+        LibKind::Movies => {
+            let nfo = nfo::read(&path.with_extension("nfo"))
+                .or_else(|| path.parent().and_then(|d| nfo::read(&d.join("movie.nfo"))));
+            // A movie in its own folder is named by the folder; a loose file by itself.
+            let raw = path
+                .parent()
+                .filter(|p| *p != root)
+                .and_then(|p| p.file_name())
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| stem.clone());
+            let (file_title, file_year) = names::title_year(&raw);
+            let mut ids = names::ids(&stem);
+            ids.extend(names::ids(&raw));
+            db::Sources {
+                file_title,
+                file_year,
+                file_ids: ids_json(&ids),
+                nfo: nfo_json(nfo),
+                ..Default::default()
+            }
+        }
+    }
+}
+
 async fn ensure_show(
     pool: &SqlitePool,
     folder: &Path,
@@ -196,23 +266,8 @@ async fn ensure_show(
         return Ok(*id);
     }
     let folder_owned = folder.to_owned();
-    let n =
-        tokio::task::spawn_blocking(move || nfo::read(&folder_owned.join("tvshow.nfo"))).await?;
-    let raw = folder
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let (ftitle, fyear) = names::title_year(&raw);
-    let n = n.unwrap_or_default();
-    let id = db::upsert_show(
-        pool,
-        &folder.to_string_lossy(),
-        n.title.as_deref().unwrap_or(&ftitle),
-        n.year.or(fyear),
-        n.plot.as_deref(),
-        &ids_json(&n.ids),
-    )
-    .await?;
+    let src = tokio::task::spawn_blocking(move || show_sources(&folder_owned)).await?;
+    let id = db::upsert_show(pool, &folder.to_string_lossy(), &src).await?;
     cache.insert(folder.to_owned(), id);
     Ok(id)
 }
@@ -318,35 +373,34 @@ pub async fn scan_library(
         .map(|f| f.path.to_string_lossy().into_owned())
         .collect();
 
-    let todo: Vec<Found> = found
+    let (todo, unchanged): (Vec<Found>, Vec<Found>) = found
         .into_iter()
-        .filter(|f| known.get(&*f.path.to_string_lossy()) != Some(&(f.size, f.mtime)))
-        .collect();
+        .partition(|f| known.get(&*f.path.to_string_lossy()) != Some(&(f.size, f.mtime)));
+    let unchanged: Vec<PathBuf> = unchanged.into_iter().map(|f| f.path).collect();
     stats.unchanged = stats.files - todo.len();
     *ctl.total.lock().unwrap() = Some(todo.len());
     info!(files = stats.files, to_probe = todo.len(), "probing");
 
     // Probe + read NFO/sidecars concurrently (bounded); write to the DB sequentially.
     let mut results = futures_util::stream::iter(todo)
-        .map(|f| async move {
-            let media = probe::probe(&f.path).await;
-            let p = f.path.clone();
-            let (episode_nfo, movie_nfo, sidecars) = tokio::task::spawn_blocking(move || {
-                let own = nfo::read(&p.with_extension("nfo"));
-                let movie = own
-                    .clone()
-                    .or_else(|| p.parent().and_then(|d| nfo::read(&d.join("movie.nfo"))));
-                (own, movie, sidecars_for(&p))
-            })
-            .await
-            .unwrap_or_default();
-            (f, media, episode_nfo, movie_nfo, sidecars)
+        .map(|f| {
+            let r = root.clone();
+            async move {
+                let media = probe::probe(&f.path).await;
+                let p = f.path.clone();
+                let (sources, sidecars) = tokio::task::spawn_blocking(move || {
+                    (file_sources(kind, &r, &p), sidecars_for(&p))
+                })
+                .await
+                .unwrap_or_default();
+                (f, media, sources, sidecars)
+            }
         })
         .buffer_unordered(concurrency.max(1));
 
     let mut show_cache = HashMap::new();
     let mut done = 0usize;
-    while let Some((f, media, episode_nfo, movie_nfo, sidecars)) = results.next().await {
+    while let Some((f, media, sources, sidecars)) = results.next().await {
         if ctl.cancel.load(Ordering::Relaxed) {
             return Err(Cancelled.into());
         }
@@ -366,73 +420,75 @@ pub async fn scan_library(
             }
         };
         stats.probed += 1;
-        let stem = f
-            .path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
         let sidecars = serde_json::to_string(&sidecars)?;
-
-        match kind {
+        let show_id = match kind {
             LibKind::Tv => {
-                let show_id =
-                    ensure_show(pool, &show_folder(&root, &f.path), &mut show_cache).await?;
-                let n = episode_nfo.unwrap_or_default();
-                let se = names::season_episode(&stem);
-                db::upsert_item(
-                    pool,
-                    &db::NewItem {
-                        kind: "episode",
-                        show_id: Some(show_id),
-                        season: n.season.or(se.map(|x| x.0)),
-                        episode: n.episode.or(se.map(|x| x.1)),
-                        title: n.title.as_deref().unwrap_or(&stem),
-                        year: n.year,
-                        plot: n.plot.as_deref(),
-                        ids: &ids_json(&n.ids),
-                        path: &path,
-                        size: f.size,
-                        mtime: f.mtime,
-                        media: media_json.as_deref(),
-                        sidecars: &sidecars,
-                        probe_error: err.as_deref(),
-                    },
-                )
-                .await?;
+                Some(ensure_show(pool, &show_folder(&root, &f.path), &mut show_cache).await?)
             }
-            LibKind::Movies => {
-                let n = movie_nfo.unwrap_or_default();
-                let parent = f.path.parent().filter(|p| *p != root);
-                let raw = parent
-                    .and_then(|p| p.file_name())
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| stem.clone());
-                let (ftitle, fyear) = names::title_year(&raw);
-                db::upsert_item(
-                    pool,
-                    &db::NewItem {
-                        kind: "movie",
-                        show_id: None,
-                        season: None,
-                        episode: None,
-                        title: n.title.as_deref().unwrap_or(&ftitle),
-                        year: n.year.or(fyear),
-                        plot: n.plot.as_deref(),
-                        ids: &ids_json(&n.ids),
-                        path: &path,
-                        size: f.size,
-                        mtime: f.mtime,
-                        media: media_json.as_deref(),
-                        sidecars: &sidecars,
-                        probe_error: err.as_deref(),
-                    },
-                )
-                .await?;
+            LibKind::Movies => None,
+        };
+        db::upsert_item(
+            pool,
+            &db::NewItem {
+                kind: if kind == LibKind::Tv {
+                    "episode"
+                } else {
+                    "movie"
+                },
+                show_id,
+                sources: &sources,
+                path: &path,
+                size: f.size,
+                mtime: f.mtime,
+                media: media_json.as_deref(),
+                sidecars: &sidecars,
+                probe_error: err.as_deref(),
+            },
+        )
+        .await?;
+    }
+
+    // After a change to name parsing, re-derive the names of unchanged files too (no probing).
+    let names_version: i64 = sqlx::query_scalar("SELECT names_version FROM libraries WHERE id = ?")
+        .bind(library_id)
+        .fetch_optional(pool)
+        .await?
+        .unwrap_or(NAMES_VERSION);
+    if names_version < NAMES_VERSION {
+        info!(files = unchanged.len(), "re-deriving names");
+        let mut renamed = futures_util::stream::iter(unchanged)
+            .map(|p| {
+                let r = root.clone();
+                async move {
+                    let path = p.clone();
+                    let src = tokio::task::spawn_blocking(move || file_sources(kind, &r, &path))
+                        .await
+                        .unwrap_or_default();
+                    (p, src)
+                }
+            })
+            .buffer_unordered(concurrency.max(1));
+        while let Some((p, src)) = renamed.next().await {
+            if ctl.cancel.load(Ordering::Relaxed) {
+                return Err(Cancelled.into());
             }
+            let show_id = match kind {
+                LibKind::Tv => {
+                    Some(ensure_show(pool, &show_folder(&root, &p), &mut show_cache).await?)
+                }
+                LibKind::Movies => None,
+            };
+            db::update_item_sources(pool, &p.to_string_lossy(), show_id, &src).await?;
         }
+        sqlx::query("UPDATE libraries SET names_version = ? WHERE id = ?")
+            .bind(NAMES_VERSION)
+            .bind(library_id)
+            .execute(pool)
+            .await?;
     }
     stats.removed = db::delete_missing(pool, &root_str, &seen).await?;
     db::assign_library(pool, &root_str, library_id).await?;
+    db::refresh_display(pool, db::use_nfo(pool).await?).await?;
     let artwork = artwork::sync_library(pool, library_id, &images).await?;
     info!(artwork, "artwork matched");
     Ok(stats)
