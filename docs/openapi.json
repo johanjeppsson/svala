@@ -636,7 +636,7 @@
         "tags": [
           "playback"
         ],
-        "summary": "A subtitle track as WebVTT. Timestamps are relative to the start of the file.",
+        "summary": "A subtitle track as WebVTT. Timestamps are relative to the start of the file, or to\n`start_seconds`.",
         "operationId": "getSubtitle",
         "parameters": [
           {
@@ -656,6 +656,17 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "start_seconds",
+            "in": "query",
+            "description": "For a stream started part-way (`start_seconds` of the stream): timestamps relative to\nthat point instead of the start of the file, and earlier cues left out.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double",
+              "minimum": 0
             }
           }
         ],

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A swallow's tail and the name. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools" tools:ignore="VectorRaster"
+    android:width="320dp" android:height="180dp" android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#6AA8FF" android:pathData="M60,70 L100,90 L140,70 L110,100 L120,125 L100,108 L80,125 L90,100 Z" />
+    <path android:fillColor="#EEF2F8" android:pathData="M160,78h60v6h-60z M160,96h80v6h-80z M160,114h44v6h-44z" />
+</vector>

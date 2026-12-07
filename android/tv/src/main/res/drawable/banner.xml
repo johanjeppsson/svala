@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen banner, 320×180 dp. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="0" android:startColor="#0D0F14" android:endColor="#1B2A44" />
+        </shape>
+    </item>
+    <item android:width="320dp" android:height="180dp" android:gravity="center" android:drawable="@drawable/banner_text" />
+</layer-list>

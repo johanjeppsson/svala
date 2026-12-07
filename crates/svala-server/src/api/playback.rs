@@ -403,7 +403,17 @@ pub async fn stream_item(
     Ok(stream::stream_response(args, slot, stop, handle)?)
 }
 
-/// A subtitle track as WebVTT. Timestamps are relative to the start of the file.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SubtitleQuery {
+    /// For a stream started part-way (`start_seconds` of the stream): timestamps relative to
+    /// that point instead of the start of the file, and earlier cues left out.
+    #[param(minimum = 0)]
+    pub start_seconds: Option<f64>,
+}
+
+/// A subtitle track as WebVTT. Timestamps are relative to the start of the file, or to
+/// `start_seconds`.
 #[utoipa::path(
     get, path = "/api/v1/items/{id}/subtitles/{subtitle_id}", operation_id = "getSubtitle", 
     security(("bearer" = []), ("cookie" = [])),
@@ -411,6 +421,7 @@ pub async fn stream_item(
     params(
         ("id" = i64, Path, description = "Item id"),
         ("subtitle_id" = String, Path, description = "A subtitle `id` from the playback plan"),
+        SubtitleQuery,
     ),
     responses(
         (status = 401, body = Problem, content_type = "application/problem+json"),
@@ -422,7 +433,14 @@ pub async fn subtitle(
     State(s): State<AppState>,
     me: CurrentUser,
     Path((id, subtitle_id)): Path<(i64, String)>,
+    Query(q): Query<SubtitleQuery>,
 ) -> ApiResult<Response> {
+    let start = q.start_seconds.unwrap_or(0.0);
+    if !start.is_finite() || start < 0.0 {
+        return Err(ApiError::bad_request(
+            "start_seconds must be a number >= 0.",
+        ));
+    }
     let row = db::item(&s.pool, id, me.access())
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Item {id} does not exist.")))?;
@@ -449,6 +467,11 @@ pub async fn subtitle(
         s.subs.get(&row, &media, index).await?
     } else {
         return Err(missing());
+    };
+    let vtt = if start > 0.0 {
+        subs::shift_vtt(&String::from_utf8_lossy(&vtt), start).into_bytes()
+    } else {
+        vtt
     };
     Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], vtt).into_response())
 }
