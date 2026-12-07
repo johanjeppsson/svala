@@ -85,6 +85,19 @@ CREATE TABLE sessions (
     elevated_until  INTEGER
 );
 "#,
+    // 3: per-user watch state
+    r#"
+CREATE TABLE user_item_state (
+    user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    item_id           INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    position_seconds  REAL NOT NULL DEFAULT 0,   -- resume point; 0 = start
+    played            INTEGER NOT NULL DEFAULT 0,
+    play_count        INTEGER NOT NULL DEFAULT 0,
+    last_played_at    INTEGER,                   -- unix seconds of last progress/played change
+    PRIMARY KEY (user_id, item_id)
+);
+CREATE INDEX user_item_state_recent ON user_item_state(user_id, last_played_at);
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
@@ -150,6 +163,7 @@ macro_rules! visible {
         )
     };
 }
+pub(crate) use visible;
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct ShowRow {
@@ -159,6 +173,8 @@ pub struct ShowRow {
     pub plot: Option<String>,
     pub ids: String,
     pub episodes: i64,
+    /// Episodes the caller has played.
+    pub played_episodes: i64,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -179,6 +195,7 @@ pub struct ItemRow {
     pub sidecars: String,
     pub probe_error: Option<String>,
     pub library_id: Option<i64>,
+    pub series_title: Option<String>,
 }
 
 impl ItemRow {
@@ -192,9 +209,10 @@ impl ItemRow {
 
 macro_rules! item_cols {
     () => {
-        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error, library_id"
+        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error, library_id, (SELECT title FROM shows WHERE shows.id = items.show_id) AS series_title"
     };
 }
+pub(crate) use item_cols;
 
 pub async fn upsert_show(
     pool: &SqlitePool,
@@ -336,12 +354,14 @@ pub async fn list_series(
 ) -> Result<(Vec<ShowRow>, i64)> {
     let pat = like(&p.q);
     let rows = sqlx::query_as(concat!(
-        "SELECT s.id, s.title, s.year, s.plot, s.ids, COUNT(i.id) AS episodes
+        "SELECT s.id, s.title, s.year, s.plot, s.ids, COUNT(i.id) AS episodes,
+         SUM(EXISTS(SELECT 1 FROM user_item_state u WHERE u.item_id = i.id AND u.user_id = ? AND u.played)) AS played_episodes
          FROM shows s JOIN items i ON i.show_id = s.id
          WHERE (? IS NULL OR s.title LIKE ? ESCAPE '\\')",
         visible!("s."),
         " GROUP BY s.id ORDER BY s.title COLLATE NOCASE LIMIT ? OFFSET ?"
     ))
+    .bind(a.user_id)
     .bind(&pat)
     .bind(&pat)
     .bind(a.all)
@@ -366,11 +386,13 @@ pub async fn list_series(
 
 pub async fn series(pool: &SqlitePool, id: i64, a: Access) -> Result<Option<ShowRow>> {
     Ok(sqlx::query_as(concat!(
-        "SELECT s.id, s.title, s.year, s.plot, s.ids, COUNT(i.id) AS episodes
+        "SELECT s.id, s.title, s.year, s.plot, s.ids, COUNT(i.id) AS episodes,
+         SUM(EXISTS(SELECT 1 FROM user_item_state u WHERE u.item_id = i.id AND u.user_id = ? AND u.played)) AS played_episodes
          FROM shows s JOIN items i ON i.show_id = s.id WHERE s.id = ?",
         visible!("s."),
         " GROUP BY s.id"
     ))
+    .bind(a.user_id)
     .bind(id)
     .bind(a.all)
     .bind(a.user_id)

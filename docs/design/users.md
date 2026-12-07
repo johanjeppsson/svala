@@ -53,8 +53,24 @@ review of these defaults first.
 A server with no users reports `setup_required: true`. `POST /setup` creates the first admin and
 is refused once any user exists.
 
+## Watch state
+
+Each user has their own resume points and played flags. Items include the caller's `user_data`
+(`position_seconds`, `played`, `play_count`, `last_played_at`), and series include
+`played_episode_count`.
+
+- Players report the position with `PUT /me/items/{id}/progress` every ~10 seconds while playing and
+  on pause and stop. The server applies the rules, so every client behaves the same:
+  - Positions in the first 30 seconds (10 % for short items) don't create a resume point.
+  - Reaching 90 % marks the item played and clears the resume point. Reports after that don't
+    count the play again; a rewatch that reaches 90 % does.
+- `PUT`/`DELETE /me/items/{id}/played` and `/me/series/{id}/played` mark things by hand.
+  Marking unplayed keeps the play count.
+- `GET /me/continue-watching`: partly watched items, most recent first.
+- `GET /me/next-up`: per series, the first unplayed episode after the one played most recently.
+  Series whose next episode is already partly watched are left out (it's in continue watching).
+
 ## Not yet
 
-- Watch state (progress, played, continue watching, next up): the next PR.
 - Session management UI (list and revoke devices).
 - Age ratings and per-library parental settings.

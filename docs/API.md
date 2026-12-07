@@ -24,6 +24,8 @@ cargo run -q -- openapi > docs/openapi.json
 - `items` is the generic resource for anything playable (movies, episodes). Type-specific
   collections (`/series`, `/movies`) are browse entry points.
 - Server administration lives under `/system` (`/system/settings`, `/system/jobs`, `/system/info`).
+- The signed-in user's own state lives under `/me` (`/me/continue-watching`, `/me/items/{id}/progress`).
+  Shared resources embed the caller's view of them, e.g. `user_data` on items.
 - IDs are integers, opaque to clients (don't derive meaning from them).
 
 ## Methods
