@@ -1,6 +1,8 @@
 <script lang="ts">
   import Art from '../components/Art.svelte';
   import WatchedToggle from '../components/WatchedToggle.svelte';
+  import IdentifyDialog from '../components/IdentifyDialog.svelte';
+  import { isAdmin } from '../lib/session.svelte';
   import { sized } from '../lib/images';
   import { all, api, client, errorMessage, type S } from '../lib/api/client';
   import { fmtTime, videoLabel } from '../lib/format';
@@ -9,6 +11,7 @@
   let show = $state<S['Series'] | null>(null);
   let episodes = $state<S['Item'][]>([]);
   let error = $state('');
+  let identifying = $state(false);
 
   async function load() {
     try {
@@ -55,6 +58,7 @@
           {#if show.year}<span class="dim">{show.year}</span>{/if}
           <span class="dim small">{show.played_episode_count}/{show.episode_count} watched</span>
           <WatchedToggle kind="series" id={show.id} played={show.played_episode_count === show.episode_count} onchange={load} />
+          {#if isAdmin()}<button class="ghost small" type="button" onclick={() => (identifying = true)}>Identify…</button>{/if}
         </div>
         {#if show.overview}<p class="overview">{show.overview}</p>{/if}
       </div>
@@ -80,6 +84,10 @@
     {/each}
   {/if}
 </div>
+
+{#if show && isAdmin()}
+  <IdentifyDialog kind="series" id={show.id} title={show.title} open={identifying} onclose={() => (identifying = false)} onchange={load} />
+{/if}
 
 <style>
   .backdrop { position: absolute; inset: 0 0 auto 0; height: 520px; background-size: cover; background-position: center top; z-index: 0; opacity: .3; pointer-events: none;

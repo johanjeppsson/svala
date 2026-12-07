@@ -114,7 +114,14 @@ async fn main() -> Result<()> {
                 .unwrap_or(true);
             subs.set_background_enabled(enabled);
             tokio::spawn(subs::run_worker(subs.clone(), pool.clone(), limits.clone()));
-            let jobs = svala_server::jobs::JobRunner::start(pool.clone()).await?;
+            let jobs = svala_server::jobs::JobRunner::start_with(
+                pool.clone(),
+                svala_server::identify::Config {
+                    artwork_dir: Some(svala_server::identify::artwork_dir(&cache_dir)),
+                    ..Default::default()
+                },
+            )
+            .await?;
             tokio::spawn(svala_server::jobs::run_scheduler(
                 jobs.clone(),
                 pool.clone(),

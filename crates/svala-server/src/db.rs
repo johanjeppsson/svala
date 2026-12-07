@@ -154,6 +154,29 @@ ALTER TABLE libraries ADD COLUMN names_version INTEGER NOT NULL DEFAULT 0;
 UPDATE shows SET file_title = title, file_year = year;
 UPDATE items SET file_title = title, file_year = year, file_season = season, file_episode = episode;
 "#,
+    // 8: identification against a metadata provider (TMDB). `meta` holds what it says (JSON, see
+    // `identify::Meta`) and takes precedence for display. Shows and movies carry the match:
+    // 'pending' (not tried) | 'matched' | 'review' (a person should pick) | 'not_found'.
+    r#"
+ALTER TABLE shows ADD COLUMN meta TEXT;
+ALTER TABLE shows ADD COLUMN meta_updated_at INTEGER;
+ALTER TABLE shows ADD COLUMN match_status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE shows ADD COLUMN match_source TEXT;
+ALTER TABLE shows ADD COLUMN tmdb_id INTEGER;
+ALTER TABLE shows ADD COLUMN match_score REAL;
+ALTER TABLE shows ADD COLUMN match_candidates TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE shows ADD COLUMN matched_at INTEGER;
+ALTER TABLE items ADD COLUMN meta TEXT;
+ALTER TABLE items ADD COLUMN meta_updated_at INTEGER;
+ALTER TABLE items ADD COLUMN match_status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE items ADD COLUMN match_source TEXT;
+ALTER TABLE items ADD COLUMN tmdb_id INTEGER;
+ALTER TABLE items ADD COLUMN match_score REAL;
+ALTER TABLE items ADD COLUMN match_candidates TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE items ADD COLUMN matched_at INTEGER;
+CREATE INDEX shows_match ON shows(match_status);
+CREATE INDEX items_match ON items(match_status);
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
@@ -295,29 +318,30 @@ pub async fn use_nfo(pool: &SqlitePool) -> Result<bool> {
     Ok(get_setting(pool, SETTING_USE_NFO).await?.unwrap_or(true))
 }
 
-/// Recomputes display names and metadata from the sources: NFO (when enabled) over the
-/// file name; ids written in file names win over NFO ids.
+/// Recomputes display names and metadata from the sources: the metadata provider (once
+/// identified), then NFO (when enabled), then the file name. Ids: the provider's, then ids
+/// written in file names, then NFO ids.
 pub async fn refresh_display(pool: &SqlitePool, use_nfo: bool) -> Result<()> {
+    const COMMON: &str = "
+        title = COALESCE(json_extract(meta, '$.title'),
+          CASE WHEN ?1 THEN json_extract(nfo, '$.title') END, file_title, title),
+        year = COALESCE(json_extract(meta, '$.year'),
+          CASE WHEN ?1 THEN json_extract(nfo, '$.year') END, file_year),
+        plot = COALESCE(json_extract(meta, '$.overview'),
+          CASE WHEN ?1 THEN json_extract(nfo, '$.plot') END),
+        ids = json_patch(json_patch(
+          CASE WHEN ?1 THEN COALESCE(json_extract(nfo, '$.ids'), '{}') ELSE '{}' END, file_ids),
+          COALESCE(json_extract(meta, '$.ids'), '{}'))";
     let mut tx = pool.begin().await?;
-    sqlx::query(
-        "UPDATE shows SET
-           title = COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.title') END, file_title, title),
-           year = COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.year') END, file_year),
-           plot = CASE WHEN ?1 THEN json_extract(nfo, '$.plot') END,
-           ids = json_patch(CASE WHEN ?1 THEN COALESCE(json_extract(nfo, '$.ids'), '{}') ELSE '{}' END, file_ids)",
-    )
-    .bind(use_nfo)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "UPDATE items SET
-           title = COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.title') END, file_title, title),
-           year = COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.year') END, file_year),
-           plot = CASE WHEN ?1 THEN json_extract(nfo, '$.plot') END,
-           ids = json_patch(CASE WHEN ?1 THEN COALESCE(json_extract(nfo, '$.ids'), '{}') ELSE '{}' END, file_ids),
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE shows SET {COMMON}")))
+        .bind(use_nfo)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE items SET {COMMON},
            season = COALESCE(file_season, CASE WHEN ?1 THEN json_extract(nfo, '$.season') END),
-           episode = COALESCE(file_episode, CASE WHEN ?1 THEN json_extract(nfo, '$.episode') END)",
-    )
+           episode = COALESCE(file_episode, CASE WHEN ?1 THEN json_extract(nfo, '$.episode') END)"
+    )))
     .bind(use_nfo)
     .execute(&mut *tx)
     .await?;

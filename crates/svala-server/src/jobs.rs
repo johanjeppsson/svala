@@ -1,4 +1,5 @@
-//! Background jobs: a persistent queue of finite work (library scans), run one at a time, with
+//! Background jobs: a persistent queue of finite work (library scans and identification), run
+//! one at a time, with
 //! live progress, cancellation, history and a scheduler for periodic rescans.
 
 use std::collections::HashMap;
@@ -13,6 +14,7 @@ use tracing::{info, warn};
 
 use crate::accounts::now;
 use crate::db::{self, Access, ListParams};
+use crate::identify;
 use crate::scan::{self, Cancelled, ScanCtl};
 
 /// Settings key: minutes between automatic rescans of all libraries (0 = off).
@@ -53,8 +55,27 @@ macro_rules! job_cols {
     };
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Work {
+    Scan,
+    /// Identify new items (and with `refresh`, re-fetch metadata for all).
+    Identify {
+        refresh: bool,
+    },
+}
+
+impl Work {
+    fn kind(self) -> &'static str {
+        match self {
+            Work::Scan => "library_scan",
+            Work::Identify { .. } => "identify",
+        }
+    }
+}
+
 struct Active {
     library_id: i64,
+    work: Work,
     ctl: Arc<ScanCtl>,
 }
 
@@ -67,12 +88,18 @@ pub struct JobRunner {
     scan_lock: tokio::sync::Mutex<()>,
     /// Unix time of the next scheduled rescan (None = scheduling off).
     pub next_scheduled_scan: Mutex<Option<i64>>,
+    /// Where identification reaches TMDB and stores artwork.
+    pub identify: identify::Config,
 }
 
 impl JobRunner {
     /// Creates the runner and starts its worker. Jobs left queued or running by a previous
     /// process are marked failed.
     pub async fn start(pool: SqlitePool) -> Result<Arc<Self>> {
+        Self::start_with(pool, identify::Config::default()).await
+    }
+
+    pub async fn start_with(pool: SqlitePool, identify: identify::Config) -> Result<Arc<Self>> {
         sqlx::query(
             "UPDATE jobs SET state = 'failed', error = 'Interrupted by a server restart.', finished_at = ?
              WHERE state IN ('queued', 'running')",
@@ -86,6 +113,7 @@ impl JobRunner {
             wake: Notify::new(),
             scan_lock: tokio::sync::Mutex::new(()),
             next_scheduled_scan: Mutex::new(None),
+            identify,
         });
         tokio::spawn(runner.clone().worker());
         Ok(runner)
@@ -93,13 +121,37 @@ impl JobRunner {
 
     /// Queues a scan of a library, or returns the scan already queued or running for it.
     pub async fn enqueue_scan(&self, library_id: i64, trigger: &str) -> Result<JobRow> {
+        self.enqueue(library_id, Work::Scan, trigger).await
+    }
+
+    /// Queues identification of a library's new items (with `refresh`, also re-fetching
+    /// metadata for matched ones), or returns the identification already queued for it.
+    pub async fn enqueue_identify(
+        &self,
+        library_id: i64,
+        trigger: &str,
+        refresh: bool,
+    ) -> Result<JobRow> {
+        self.enqueue(library_id, Work::Identify { refresh }, trigger)
+            .await
+    }
+
+    async fn enqueue(&self, library_id: i64, work: Work, trigger: &str) -> Result<JobRow> {
         let existing = {
             let active = self.active.lock().unwrap();
             active
                 .iter()
-                .find(|(_, a)| a.library_id == library_id)
-                .map(|(id, _)| *id)
+                .find(|(_, a)| a.library_id == library_id && a.work.kind() == work.kind())
+                .map(|(id, a)| (*id, a.work))
         };
+        // A queued plain identification becomes a refresh if asked for one.
+        if let Some((id, Work::Identify { refresh: false })) = existing
+            && work == (Work::Identify { refresh: true })
+            && let Some(a) = self.active.lock().unwrap().get_mut(&id)
+        {
+            a.work = work;
+        }
+        let existing = existing.map(|(id, _)| id);
         if let Some(id) = existing
             && let Some(job) = self.get(id).await?
         {
@@ -107,8 +159,9 @@ impl JobRunner {
         }
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO jobs (kind, library_id, trigger, state, created_at)
-             VALUES ('library_scan', ?, ?, 'queued', ?) RETURNING id",
+             VALUES (?, ?, ?, 'queued', ?) RETURNING id",
         )
+        .bind(work.kind())
         .bind(library_id)
         .bind(trigger)
         .bind(now())
@@ -118,6 +171,7 @@ impl JobRunner {
             id,
             Active {
                 library_id,
+                work,
                 ctl: Arc::default(),
             },
         );
@@ -160,12 +214,21 @@ impl JobRunner {
         f().await
     }
 
-    /// The queued or running job for a library, if any.
+    /// The queued or running scan of a library, if any.
     pub fn active_job_for(&self, library_id: i64) -> Option<i64> {
+        self.active_of(library_id, "library_scan")
+    }
+
+    /// The queued or running identification of a library, if any.
+    pub fn active_identify_for(&self, library_id: i64) -> Option<i64> {
+        self.active_of(library_id, "identify")
+    }
+
+    fn active_of(&self, library_id: i64, kind: &str) -> Option<i64> {
         let active = self.active.lock().unwrap();
         active
             .iter()
-            .filter(|(_, a)| a.library_id == library_id)
+            .filter(|(_, a)| a.library_id == library_id && a.work.kind() == kind)
             .map(|(id, _)| *id)
             .min()
     }
@@ -200,7 +263,7 @@ impl JobRunner {
     pub async fn last_scans(&self) -> Result<HashMap<i64, i64>> {
         let rows: Vec<(i64, i64)> = sqlx::query_as(
             "SELECT library_id, MAX(finished_at) FROM jobs
-             WHERE state = 'succeeded' AND library_id IS NOT NULL GROUP BY library_id",
+             WHERE state = 'succeeded' AND kind = 'library_scan' AND library_id IS NOT NULL GROUP BY library_id",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -265,12 +328,12 @@ impl JobRunner {
 
     async fn run(&self, id: i64) -> Result<()> {
         let _guard = self.scan_lock.lock().await;
-        let Some((library_id, ctl)) = self
+        let Some((library_id, work, ctl)) = self
             .active
             .lock()
             .unwrap()
             .get(&id)
-            .map(|a| (a.library_id, a.ctl.clone()))
+            .map(|a| (a.library_id, a.work, a.ctl.clone()))
         else {
             return Ok(()); // Cancelled while queued.
         };
@@ -285,8 +348,31 @@ impl JobRunner {
             .bind(id)
             .execute(&self.pool)
             .await?;
-        info!(job = id, library = %lib.name, "scan started");
-        let outcome = scan::scan_library(&self.pool, &lib, SCAN_CONCURRENCY, &ctl).await;
+        let what = work.kind();
+        info!(job = id, library = %lib.name, what, "job started");
+        let outcome = match work {
+            Work::Scan => scan::scan_library(&self.pool, &lib, SCAN_CONCURRENCY, &ctl)
+                .await
+                .and_then(|s| Ok(serde_json::to_string(&s)?)),
+            Work::Identify { refresh } => {
+                match identify::client(&self.pool, &self.identify).await {
+                    Ok(Some(c)) => identify::identify_library(
+                        &self.pool,
+                        &c,
+                        &self.identify,
+                        library_id,
+                        refresh,
+                        &ctl,
+                    )
+                    .await
+                    .and_then(|s| Ok(serde_json::to_string(&s)?)),
+                    Ok(None) => Err(anyhow::anyhow!(
+                        "No TMDB access token is set. Add one in Settings to identify libraries."
+                    )),
+                    Err(e) => Err(e),
+                }
+            }
+        };
         let done = ctl.done.load(Ordering::Relaxed) as i64;
         let total = ctl.total.lock().unwrap().map(|t| t as i64);
         sqlx::query("UPDATE jobs SET progress_done = ?, progress_total = ? WHERE id = ?")
@@ -297,17 +383,36 @@ impl JobRunner {
             .await?;
         self.active.lock().unwrap().remove(&id);
         match outcome {
-            Ok(stats) => {
-                info!(job = id, library = %lib.name, ?stats, "scan finished");
-                self.finish(id, "succeeded", None, Some(serde_json::to_string(&stats)?))
-                    .await
+            Ok(result) => {
+                info!(job = id, library = %lib.name, what, result, "job finished");
+                self.finish(id, "succeeded", None, Some(result)).await?;
+                // New files get identified right away, when identification is set up.
+                if work == Work::Scan
+                    && identify::client(&self.pool, &self.identify)
+                        .await?
+                        .is_some()
+                {
+                    let pending: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM shows WHERE library_id = ?1 AND match_status = 'pending')
+                           OR EXISTS (SELECT 1 FROM items WHERE library_id = ?1 AND (match_status = 'pending' AND kind = 'movie'
+                             OR kind = 'episode' AND meta IS NULL AND show_id IN (SELECT id FROM shows WHERE match_status = 'matched')))",
+                    )
+                    .bind(library_id)
+                    .fetch_one(&self.pool)
+                    .await?;
+                    if pending {
+                        self.enqueue_identify(library_id, "after_scan", false)
+                            .await?;
+                    }
+                }
+                Ok(())
             }
             Err(e) if e.is::<Cancelled>() => {
-                info!(job = id, library = %lib.name, "scan cancelled");
+                info!(job = id, library = %lib.name, what, "job cancelled");
                 self.finish(id, "cancelled", None, None).await
             }
             Err(e) => {
-                warn!(job = id, library = %lib.name, error = %e, "scan failed");
+                warn!(job = id, library = %lib.name, what, error = %e, "job failed");
                 self.finish(id, "failed", Some(format!("{e:#}")), None)
                     .await
             }

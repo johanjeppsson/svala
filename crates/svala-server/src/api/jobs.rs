@@ -20,6 +20,8 @@ use crate::jobs::JobRow;
 pub enum JobKind {
     /// Find new, changed and removed files in a library.
     LibraryScan,
+    /// Match a library's shows and movies to TMDB and fetch their metadata.
+    Identify,
 }
 
 /// Lifecycle of a job: `queued` → `running` → `succeeded` | `failed` | `cancelled`.
@@ -43,6 +45,8 @@ pub enum JobTrigger {
     Scheduled,
     /// First scan of a newly added library.
     LibraryAdded,
+    /// Identification of what a scan found.
+    AfterScan,
 }
 
 /// Outcome of a library scan.
@@ -58,6 +62,21 @@ pub struct ScanResult {
     pub errors: usize,
     /// Items dropped because their files are gone.
     pub removed: u64,
+}
+
+/// Outcome of identifying a library.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct IdentifyResult {
+    /// Shows or movies matched automatically.
+    pub matched: usize,
+    /// Waiting for a person to pick the right match (see `listMatches`).
+    pub review: usize,
+    /// Nothing similar found.
+    pub not_found: usize,
+    /// Already matched; metadata fetched again (new episodes, or a refresh).
+    pub updated: usize,
+    /// Couldn't be processed (e.g. network errors); retried next time.
+    pub failed: usize,
 }
 
 /// A unit of background work.
@@ -80,6 +99,8 @@ pub struct Job {
     pub error: Option<String>,
     /// Set when a library scan succeeded.
     pub scan_result: Option<ScanResult>,
+    /// Set when an identification succeeded.
+    pub identify_result: Option<IdentifyResult>,
     /// RFC 3339 timestamps.
     pub created_at: String,
     pub started_at: Option<String>,
@@ -105,6 +126,12 @@ fn to_job(r: JobRow, names: &HashMap<i64, String>) -> Job {
         scan_result: r
             .result
             .as_deref()
+            .filter(|_| r.kind == "library_scan")
+            .and_then(|j| serde_json::from_str(j).ok()),
+        identify_result: r
+            .result
+            .as_deref()
+            .filter(|_| r.kind == "identify")
             .and_then(|j| serde_json::from_str(j).ok()),
         created_at: rfc3339(r.created_at),
         started_at: r.started_at.map(rfc3339),
