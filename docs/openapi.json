@@ -973,7 +973,7 @@
         "tags": [
           "library"
         ],
-        "summary": "Rename a library.",
+        "summary": "Change a library's name or metadata language.",
         "operationId": "updateLibrary",
         "parameters": [
           {
@@ -5098,6 +5098,13 @@
           "kind": {
             "$ref": "#/components/schemas/LibraryKind"
           },
+          "metadata_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Defaults to null: the server-wide setting."
+          },
           "name": {
             "type": [
               "string",
@@ -5819,6 +5826,13 @@
             ],
             "description": "RFC 3339 time the last successful scan finished (null if never)."
           },
+          "metadata_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Language of titles and plots from TMDB, and of the titles searched for when identifying\n(e.g. `sv-SE` for a folder named in Swedish). Null: the server-wide `metadata_language`."
+          },
           "name": {
             "type": "string"
           },
@@ -5856,7 +5870,8 @@
         "description": "Kind of media in a library. Decides how folders and file names are interpreted.",
         "enum": [
           "tv",
-          "movies"
+          "movies",
+          "mixed"
         ]
       },
       "LibraryPage": {
@@ -7349,6 +7364,13 @@
         "type": "object",
         "description": "Library changes. The folder and kind can't change: add a new library instead.",
         "properties": {
+          "metadata_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null to follow the server-wide setting again. A change re-fetches the library's metadata."
+          },
           "name": {
             "type": [
               "string",

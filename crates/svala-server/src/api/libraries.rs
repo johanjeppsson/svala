@@ -22,20 +22,24 @@ pub enum LibraryKind {
     Tv,
     /// One file, or one folder, per movie, e.g. `Film (2001)/Film.2001.mkv`.
     Movies,
+    /// Series and movies side by side: a folder with season folders or `S01E02`-named files is a
+    /// series, any other video a movie.
+    Mixed,
 }
 
 impl LibraryKind {
     fn from_db(s: &str) -> Self {
-        if s == "tv" {
-            LibraryKind::Tv
-        } else {
-            LibraryKind::Movies
+        match s {
+            "tv" => LibraryKind::Tv,
+            "mixed" => LibraryKind::Mixed,
+            _ => LibraryKind::Movies,
         }
     }
     fn db(self) -> &'static str {
         match self {
             LibraryKind::Tv => "tv",
             LibraryKind::Movies => "movies",
+            LibraryKind::Mixed => "mixed",
         }
     }
 }
@@ -48,6 +52,9 @@ pub struct Library {
     pub kind: LibraryKind,
     /// Folder on the server.
     pub path: String,
+    /// Language of titles and plots from TMDB, and of the titles searched for when identifying
+    /// (e.g. `sv-SE` for a folder named in Swedish). Null: the server-wide `metadata_language`.
+    pub metadata_language: Option<String>,
     /// Movies or episodes found.
     pub item_count: i64,
     /// RFC 3339 time the last successful scan finished (null if never).
@@ -69,6 +76,7 @@ async fn library_responses(s: &AppState, rows: Vec<LibraryRow>) -> ApiResult<Vec
             id: l.id,
             name: l.name,
             path: l.path,
+            metadata_language: l.metadata_language,
         })
         .collect())
 }
@@ -150,6 +158,17 @@ pub struct CreateLibraryRequest {
     pub kind: LibraryKind,
     /// Defaults to the folder name.
     pub name: Option<String>,
+    /// Defaults to null: the server-wide setting.
+    pub metadata_language: Option<String>,
+}
+
+fn validate_language(l: Option<&str>) -> ApiResult<()> {
+    match l {
+        Some(l) if !crate::identify::valid_language(l) => Err(ApiError::bad_request(
+            "metadata_language must look like `en` or `en-US`.",
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Add a library. Its first scan starts right away.
@@ -205,6 +224,7 @@ pub async fn create_library(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.clone());
     let name = validate_name(req.name.as_deref().unwrap_or(&default_name))?;
+    validate_language(req.metadata_language.as_deref())?;
     if db::library_name_taken(&s.pool, &name, None).await? {
         return Err(ApiError::new(
             ErrorCode::Conflict,
@@ -212,6 +232,9 @@ pub async fn create_library(
         ));
     }
     let id = db::create_library(&s.pool, &name, req.kind.db(), &path).await?;
+    if let Some(l) = &req.metadata_language {
+        db::set_library_language(&s.pool, id, Some(l)).await?;
+    }
     tracing::info!(library = id, %path, "library added");
     s.jobs.enqueue_scan(id, "library_added").await?;
     let row = load(&s, id, Access::ALL).await?;
@@ -223,9 +246,22 @@ pub async fn create_library(
 #[serde(deny_unknown_fields)]
 pub struct UpdateLibraryRequest {
     pub name: Option<String>,
+    /// Null to follow the server-wide setting again. A change re-fetches the library's metadata.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>)]
+    pub metadata_language: Option<Option<String>>,
 }
 
-/// Rename a library.
+/// Tells a field set to `null` (`Some(None)`) from one left out (`None`).
+fn nullable<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+/// Change a library's name or metadata language.
 #[utoipa::path(
     patch, path = "/api/v1/libraries/{id}", tag = "library", operation_id = "updateLibrary",
     security(("bearer" = []), ("cookie" = [])),
@@ -246,7 +282,10 @@ pub async fn update_library(
     Path(id): Path<i64>,
     Json(req): Json<UpdateLibraryRequest>,
 ) -> ApiResult<Json<Library>> {
-    load(&s, id, Access::ALL).await?;
+    let old = load(&s, id, Access::ALL).await?;
+    if let Some(l) = &req.metadata_language {
+        validate_language(l.as_deref())?;
+    }
     if let Some(name) = &req.name {
         let name = validate_name(name)?;
         if db::library_name_taken(&s.pool, &name, Some(id)).await? {
@@ -256,6 +295,17 @@ pub async fn update_library(
             ));
         }
         db::rename_library(&s.pool, id, &name).await?;
+    }
+    if let Some(l) = &req.metadata_language
+        && *l != old.metadata_language
+    {
+        db::set_library_language(&s.pool, id, l.as_deref()).await?;
+        if crate::identify::client(&s.pool, &s.jobs.identify, None)
+            .await?
+            .is_some()
+        {
+            s.jobs.enqueue_identify(id, "manual", true).await?;
+        }
     }
     let row = load(&s, id, Access::ALL).await?;
     Ok(Json(library_response(&s, row).await?))

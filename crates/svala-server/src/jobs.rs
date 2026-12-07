@@ -355,7 +355,7 @@ impl JobRunner {
                 .await
                 .and_then(|s| Ok(serde_json::to_string(&s)?)),
             Work::Identify { refresh } => {
-                match identify::client(&self.pool, &self.identify).await {
+                match identify::client(&self.pool, &self.identify, Some(library_id)).await {
                     Ok(Some(c)) => identify::identify_library(
                         &self.pool,
                         &c,
@@ -388,7 +388,7 @@ impl JobRunner {
                 self.finish(id, "succeeded", None, Some(result)).await?;
                 // New files get identified right away, when identification is set up.
                 if work == Work::Scan
-                    && identify::client(&self.pool, &self.identify)
+                    && identify::client(&self.pool, &self.identify, None)
                         .await?
                         .is_some()
                 {

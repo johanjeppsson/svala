@@ -152,13 +152,8 @@ pub async fn patch_settings(
             "max_remux must be 1–{MAX_REMUX_LIMIT}."
         )));
     }
-    let language_ok = |l: &str| {
-        let b = l.as_bytes();
-        (b.len() == 2 || b.len() == 5 && b[2] == b'-' && b[3..].iter().all(u8::is_ascii_uppercase))
-            && b[..2].iter().all(u8::is_ascii_lowercase)
-    };
     if let Some(l) = &patch.metadata_language
-        && !language_ok(l)
+        && !crate::identify::valid_language(l)
     {
         return Err(ApiError::bad_request(
             "metadata_language must look like `en` or `en-US`.",
@@ -193,7 +188,7 @@ pub async fn patch_settings(
         }
     }
     if let Some(refresh) = identify_all
-        && crate::identify::client(&s.pool, &s.jobs.identify)
+        && crate::identify::client(&s.pool, &s.jobs.identify, None)
             .await?
             .is_some()
     {

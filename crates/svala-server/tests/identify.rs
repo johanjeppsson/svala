@@ -57,6 +57,16 @@ fn movie(id: i64, title: &str, date: &str, runtime: i64) -> Value {
     })
 }
 
+/// A film whose title TMDB gives in the requested language.
+fn localized_500(q: &HashMap<String, String>) -> Value {
+    // Runtime like the short test video's.
+    let mut m = movie(500, "A Film", "2012-01-01", 1);
+    if q.get("language").map(String::as_str) == Some("sv-SE") {
+        m["title"] = json!("En film");
+    }
+    m
+}
+
 fn summary(v: &Value) -> Value {
     let mut v = v.clone();
     let o = v.as_object_mut().unwrap();
@@ -116,6 +126,10 @@ async fn api(
             summary(&movie(400, "Other Film", "1999-02-01", 100)),
             summary(&movie(401, "Other Film", "1999-09-01", 100)),
         ]),
+        // Found by its Swedish title only when searching in Swedish, as TMDB does.
+        "search/movie" if query.eq_ignore_ascii_case("en film") => {
+            page(vec![summary(&localized_500(&q))])
+        }
         "search/movie" => page(vec![]),
         "find/111111" if q.get("external_source").map(String::as_str) == Some("tvdb_id") => {
             json!({"movie_results": [], "tv_results": [summary(&tv_100())]})
@@ -132,6 +146,7 @@ async fn api(
         }),
         "movie/300" => movie(300, "Some Film", "2001-06-01", 1),
         "movie/301" => movie(301, "Some Film", "1975-01-01", 95),
+        "movie/500" => localized_500(&q),
         "movie/400" => movie(400, "Other Film", "1999-02-01", 100),
         "movie/401" => movie(401, "Other Film", "1999-09-01", 100),
         _ => {
@@ -515,4 +530,106 @@ async fn settings_validate_language() {
         ),
         (Some("sv-SE"), Some(false))
     );
+}
+
+#[tokio::test]
+async fn libraries_can_have_their_own_language() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    let (fake, cfg, _art) = fake_tmdb().await;
+    let app = app_with(&env, false, cfg).await;
+    json_call(
+        &app,
+        "PATCH",
+        "/api/v1/system/settings",
+        Some(json!({"tmdb_token": TOKEN})),
+    )
+    .await;
+    identify_jobs(&app).await;
+
+    // A mixed library named in Swedish: a movie and a series side by side.
+    let sample = env
+        .root
+        .join("Movies/Some Film (2001)/Some.Film.2001.1080p.mkv");
+    let kids = env.root.join("Kids");
+    for f in ["En film.mkv", "Tecknat/S01/Tecknat_S01E01_Början.mkv"] {
+        let p = kids.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::copy(&sample, &p).unwrap();
+    }
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/v1/libraries",
+        Some(json!({"path": kids.to_string_lossy(), "kind": "mixed", "metadata_language": "svenska"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let lib = json_call(
+        &app,
+        "POST",
+        "/api/v1/libraries",
+        Some(
+            json!({"path": kids.to_string_lossy(), "kind": "mixed", "metadata_language": "sv-SE"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        (lib["kind"].as_str(), lib["metadata_language"].as_str()),
+        (Some("mixed"), Some("sv-SE"))
+    );
+    let scan = wait_for_job(&app, lib["active_scan_job_id"].as_i64().unwrap()).await;
+    assert_eq!(scan["state"], "succeeded", "{scan}");
+    // The scan queues identification of what it found.
+    for j in identify_jobs(&app).await {
+        assert_eq!(j["state"], "succeeded", "{j}");
+    }
+
+    // Searched for in Swedish, so the Swedish file name matches.
+    let film = &json_call(&app, "GET", "/api/v1/movies?q=film", None).await["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["provider_ids"]["tmdb"] == "500")
+        .cloned()
+        .expect("the Swedish film is matched");
+    assert_eq!(film["title"], "En film");
+    {
+        let log = fake.log.lock().unwrap();
+        assert!(
+            log.iter().any(|r| r.starts_with("/search/tv?")
+                && r.contains("language=sv-SE")
+                && r.contains("query=Tecknat")),
+            "{log:?}"
+        );
+        // Other libraries keep the server-wide language.
+        assert!(
+            log.iter()
+                .any(|r| r.starts_with("/search/movie?") && r.contains("language=en-US"))
+        );
+    }
+
+    // Back to the server-wide language: fetched again, now in English.
+    let id = lib["id"].as_i64().unwrap();
+    let lib = json_call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/libraries/{id}"),
+        Some(json!({"metadata_language": null})),
+    )
+    .await;
+    assert!(lib["metadata_language"].is_null());
+    for j in identify_jobs(&app).await {
+        assert_eq!(j["state"], "succeeded", "{j}");
+    }
+    let movies = json_call(&app, "GET", "/api/v1/movies?limit=100", None).await;
+    let film = movies["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == film["id"])
+        .unwrap();
+    assert_eq!(film["title"], "A Film");
 }

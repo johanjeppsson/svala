@@ -177,6 +177,11 @@ ALTER TABLE items ADD COLUMN matched_at INTEGER;
 CREATE INDEX shows_match ON shows(match_status);
 CREATE INDEX items_match ON items(match_status);
 "#,
+    // 9: per-library metadata language (NULL: the server-wide setting). Library kind may now also
+    // be 'mixed' (series and movies side by side).
+    r#"
+ALTER TABLE libraries ADD COLUMN metadata_language TEXT;
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
@@ -646,6 +651,8 @@ pub struct LibraryRow {
     pub name: String,
     pub kind: String,
     pub path: String,
+    /// Language for metadata from the provider; `None` follows the server-wide setting.
+    pub metadata_language: Option<String>,
 }
 
 /// Register (or find) the library for a scan root, and attach its items and shows to it.
@@ -696,7 +703,7 @@ pub async fn assign_library(pool: &SqlitePool, root: &str, library_id: i64) -> R
 
 pub async fn library(pool: &SqlitePool, id: i64, a: Access) -> Result<Option<LibraryRow>> {
     Ok(sqlx::query_as(
-        "SELECT id, name, kind, path FROM libraries
+        "SELECT id, name, kind, path, metadata_language FROM libraries
          WHERE id = ? AND (? OR id IN (SELECT library_id FROM user_libraries WHERE user_id = ?))",
     )
     .bind(id)
@@ -723,7 +730,7 @@ pub async fn library_name_taken(
 /// An existing library whose folder contains, or is inside, `path` (libraries must not overlap).
 pub async fn overlapping_library(pool: &SqlitePool, path: &str) -> Result<Option<LibraryRow>> {
     Ok(sqlx::query_as(
-        "SELECT id, name, kind, path FROM libraries
+        "SELECT id, name, kind, path, metadata_language FROM libraries
          WHERE path = ?1
             OR substr(?1, 1, length(path) + 1) = path || '/'
             OR substr(path, 1, length(?1) + 1) = ?1 || '/'",
@@ -744,6 +751,15 @@ pub async fn create_library(pool: &SqlitePool, name: &str, kind: &str, path: &st
         .fetch_one(pool)
         .await?,
     )
+}
+
+pub async fn set_library_language(pool: &SqlitePool, id: i64, lang: Option<&str>) -> Result<()> {
+    sqlx::query("UPDATE libraries SET metadata_language = ? WHERE id = ?")
+        .bind(lang)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 pub async fn rename_library(pool: &SqlitePool, id: i64, name: &str) -> Result<()> {
@@ -789,7 +805,7 @@ pub async fn library_item_counts(pool: &SqlitePool) -> Result<std::collections::
 
 pub async fn libraries(pool: &SqlitePool, a: Access) -> Result<Vec<LibraryRow>> {
     Ok(sqlx::query_as(
-        "SELECT id, name, kind, path FROM libraries
+        "SELECT id, name, kind, path, metadata_language FROM libraries
          WHERE (? OR id IN (SELECT library_id FROM user_libraries WHERE user_id = ?))
          ORDER BY name COLLATE NOCASE",
     )
