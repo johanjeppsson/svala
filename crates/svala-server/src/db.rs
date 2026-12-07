@@ -11,7 +11,11 @@ use sqlx::{FromRow, Row};
 use crate::probe::MediaInfo;
 use crate::scan::Sidecar;
 
-const SCHEMA: &str = r#"
+/// Schema migrations, applied in order. `PRAGMA user_version` records how many have run.
+/// Never edit a released migration; add a new one.
+const MIGRATIONS: &[&str] = &[
+    // 1: media library
+    r#"
 CREATE TABLE IF NOT EXISTS shows (
     id      INTEGER PRIMARY KEY,
     folder  TEXT NOT NULL UNIQUE,
@@ -42,7 +46,46 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL      -- JSON
 );
-"#;
+"#,
+    // 2: libraries, users, sessions
+    r#"
+CREATE TABLE libraries (
+    id    INTEGER PRIMARY KEY,
+    name  TEXT NOT NULL UNIQUE,
+    kind  TEXT NOT NULL,                     -- 'tv' | 'movies'
+    path  TEXT NOT NULL UNIQUE
+);
+ALTER TABLE shows ADD COLUMN library_id INTEGER REFERENCES libraries(id) ON DELETE CASCADE;
+ALTER TABLE items ADD COLUMN library_id INTEGER REFERENCES libraries(id) ON DELETE CASCADE;
+CREATE INDEX items_library ON items(library_id);
+CREATE TABLE users (
+    id             INTEGER PRIMARY KEY,
+    name           TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    role           TEXT NOT NULL,            -- 'admin' | 'member'
+    avatar_color   TEXT NOT NULL,
+    lock_kind      TEXT NOT NULL,            -- 'none' | 'pin' | 'pattern'
+    lock_hash      TEXT,                     -- argon2 PHC string
+    password_hash  TEXT,                     -- argon2 PHC string (required for admins)
+    all_libraries  INTEGER NOT NULL DEFAULT 1,
+    created_at     INTEGER NOT NULL          -- unix seconds
+);
+CREATE TABLE user_libraries (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    library_id  INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, library_id)
+);
+CREATE TABLE sessions (
+    id              INTEGER PRIMARY KEY,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash      TEXT NOT NULL UNIQUE,    -- sha256 of the bearer token
+    device_name     TEXT,
+    created_at      INTEGER NOT NULL,
+    last_seen_at    INTEGER NOT NULL,
+    expires_at      INTEGER NOT NULL,
+    elevated_until  INTEGER
+);
+"#,
+];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
     let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))?
@@ -53,8 +96,59 @@ pub async fn open(path: &Path) -> Result<SqlitePool> {
         .max_connections(8)
         .connect_with(opts)
         .await?;
-    sqlx::raw_sql(SCHEMA).execute(&pool).await?;
+    migrate(&pool).await?;
     Ok(pool)
+}
+
+async fn migrate(pool: &SqlitePool) -> Result<()> {
+    let applied: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(pool)
+        .await?;
+    for (n, sql) in MIGRATIONS.iter().enumerate().skip(applied as usize) {
+        let mut tx = pool.begin().await?;
+        // Migrations are compile-time constants defined above.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(*sql))
+            .execute(&mut *tx)
+            .await?;
+        // PRAGMA can't take bind parameters; the value is our own integer.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "PRAGMA user_version = {}",
+            n + 1
+        )))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        tracing::info!(version = n + 1, "applied database migration");
+    }
+    Ok(())
+}
+
+/// Which libraries a caller may see. Used to filter every library query.
+#[derive(Debug, Clone, Copy)]
+pub struct Access {
+    pub user_id: i64,
+    /// Access to all libraries (otherwise only those in `user_libraries`).
+    pub all: bool,
+}
+
+impl Access {
+    /// Internal use (scanner, reports): everything.
+    pub const ALL: Access = Access {
+        user_id: 0,
+        all: true,
+    };
+}
+
+/// SQL condition restricting a table with a `library_id` column to the caller's libraries.
+/// Bind `access.all` then `access.user_id`.
+macro_rules! visible {
+    ($alias:literal) => {
+        concat!(
+            " AND (? OR ",
+            $alias,
+            "library_id IN (SELECT library_id FROM user_libraries WHERE user_id = ?))"
+        )
+    };
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -84,6 +178,7 @@ pub struct ItemRow {
     pub media: Option<String>,
     pub sidecars: String,
     pub probe_error: Option<String>,
+    pub library_id: Option<i64>,
 }
 
 impl ItemRow {
@@ -97,7 +192,7 @@ impl ItemRow {
 
 macro_rules! item_cols {
     () => {
-        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error"
+        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error, library_id"
     };
 }
 
@@ -234,37 +329,51 @@ fn like(q: &Option<String>) -> Option<String> {
         })
 }
 
-pub async fn list_series(pool: &SqlitePool, p: &ListParams) -> Result<(Vec<ShowRow>, i64)> {
+pub async fn list_series(
+    pool: &SqlitePool,
+    p: &ListParams,
+    a: Access,
+) -> Result<(Vec<ShowRow>, i64)> {
     let pat = like(&p.q);
-    let rows = sqlx::query_as(
+    let rows = sqlx::query_as(concat!(
         "SELECT s.id, s.title, s.year, s.plot, s.ids, COUNT(i.id) AS episodes
          FROM shows s JOIN items i ON i.show_id = s.id
-         WHERE (? IS NULL OR s.title LIKE ? ESCAPE '\\')
-         GROUP BY s.id ORDER BY s.title COLLATE NOCASE LIMIT ? OFFSET ?",
-    )
+         WHERE (? IS NULL OR s.title LIKE ? ESCAPE '\\')",
+        visible!("s."),
+        " GROUP BY s.id ORDER BY s.title COLLATE NOCASE LIMIT ? OFFSET ?"
+    ))
     .bind(&pat)
     .bind(&pat)
+    .bind(a.all)
+    .bind(a.user_id)
     .bind(p.limit)
     .bind(p.offset)
     .fetch_all(pool)
     .await?;
-    let total: i64 = sqlx::query_scalar(
+    let total: i64 = sqlx::query_scalar(concat!(
         "SELECT COUNT(*) FROM shows s WHERE EXISTS (SELECT 1 FROM items i WHERE i.show_id = s.id)
          AND (? IS NULL OR s.title LIKE ? ESCAPE '\\')",
-    )
+        visible!("s.")
+    ))
     .bind(&pat)
     .bind(&pat)
+    .bind(a.all)
+    .bind(a.user_id)
     .fetch_one(pool)
     .await?;
     Ok((rows, total))
 }
 
-pub async fn series(pool: &SqlitePool, id: i64) -> Result<Option<ShowRow>> {
-    Ok(sqlx::query_as(
+pub async fn series(pool: &SqlitePool, id: i64, a: Access) -> Result<Option<ShowRow>> {
+    Ok(sqlx::query_as(concat!(
         "SELECT s.id, s.title, s.year, s.plot, s.ids, COUNT(i.id) AS episodes
-         FROM shows s JOIN items i ON i.show_id = s.id WHERE s.id = ? GROUP BY s.id",
-    )
+         FROM shows s JOIN items i ON i.show_id = s.id WHERE s.id = ?",
+        visible!("s."),
+        " GROUP BY s.id"
+    ))
     .bind(id)
+    .bind(a.all)
+    .bind(a.user_id)
     .fetch_optional(pool)
     .await?)
 }
@@ -274,62 +383,153 @@ pub async fn list_episodes(
     show_id: i64,
     season: Option<i64>,
     p: &ListParams,
+    a: Access,
 ) -> Result<(Vec<ItemRow>, i64)> {
     let rows = sqlx::query_as(concat!(
         "SELECT ",
         item_cols!(),
-        " FROM items WHERE show_id = ? AND (? IS NULL OR season = ?)
-          ORDER BY season IS NULL, season, episode, title LIMIT ? OFFSET ?"
+        " FROM items WHERE show_id = ? AND (? IS NULL OR season = ?)",
+        visible!(""),
+        " ORDER BY season IS NULL, season, episode, title LIMIT ? OFFSET ?"
     ))
     .bind(show_id)
     .bind(season)
     .bind(season)
+    .bind(a.all)
+    .bind(a.user_id)
     .bind(p.limit)
     .bind(p.offset)
     .fetch_all(pool)
     .await?;
-    let total: i64 = sqlx::query_scalar(
+    let total: i64 = sqlx::query_scalar(concat!(
         "SELECT COUNT(*) FROM items WHERE show_id = ? AND (? IS NULL OR season = ?)",
-    )
+        visible!("")
+    ))
     .bind(show_id)
     .bind(season)
     .bind(season)
+    .bind(a.all)
+    .bind(a.user_id)
     .fetch_one(pool)
     .await?;
     Ok((rows, total))
 }
 
-pub async fn list_movies(pool: &SqlitePool, p: &ListParams) -> Result<(Vec<ItemRow>, i64)> {
+pub async fn list_movies(
+    pool: &SqlitePool,
+    p: &ListParams,
+    a: Access,
+) -> Result<(Vec<ItemRow>, i64)> {
     let pat = like(&p.q);
     let rows = sqlx::query_as(concat!(
         "SELECT ",
         item_cols!(),
-        " FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')
-          ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"
+        " FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')",
+        visible!(""),
+        " ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"
     ))
     .bind(&pat)
     .bind(&pat)
+    .bind(a.all)
+    .bind(a.user_id)
     .bind(p.limit)
     .bind(p.offset)
     .fetch_all(pool)
     .await?;
-    let total: i64 = sqlx::query_scalar(
+    let total: i64 = sqlx::query_scalar(concat!(
         "SELECT COUNT(*) FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')",
-    )
+        visible!("")
+    ))
     .bind(&pat)
     .bind(&pat)
+    .bind(a.all)
+    .bind(a.user_id)
     .fetch_one(pool)
     .await?;
     Ok((rows, total))
 }
 
-pub async fn item(pool: &SqlitePool, id: i64) -> Result<Option<ItemRow>> {
+/// One item, if it exists and is visible to the caller.
+pub async fn item(pool: &SqlitePool, id: i64, a: Access) -> Result<Option<ItemRow>> {
+    Ok(sqlx::query_as(concat!(
+        "SELECT ",
+        item_cols!(),
+        " FROM items WHERE id = ?",
+        visible!("")
+    ))
+    .bind(id)
+    .bind(a.all)
+    .bind(a.user_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+// ---- Libraries
+
+#[derive(Debug, Clone, FromRow)]
+pub struct LibraryRow {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+    pub path: String,
+}
+
+/// Register (or find) the library for a scan root, and attach its items and shows to it.
+pub async fn ensure_library(pool: &SqlitePool, path: &str, kind: &str, name: &str) -> Result<i64> {
+    if let Some(id) = sqlx::query_scalar::<_, i64>("SELECT id FROM libraries WHERE path = ?")
+        .bind(path)
+        .fetch_optional(pool)
+        .await?
+    {
+        return Ok(id);
+    }
+    // Names are unique; fall back to the full path if the folder name is taken.
+    let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM libraries WHERE name = ?)")
+        .bind(name)
+        .fetch_one(pool)
+        .await?;
+    let name = if taken { path } else { name };
     Ok(
-        sqlx::query_as(concat!("SELECT ", item_cols!(), " FROM items WHERE id = ?"))
-            .bind(id)
-            .fetch_optional(pool)
-            .await?,
+        sqlx::query_scalar(
+            "INSERT INTO libraries (name, kind, path) VALUES (?, ?, ?) RETURNING id",
+        )
+        .bind(name)
+        .bind(kind)
+        .bind(path)
+        .fetch_one(pool)
+        .await?,
     )
+}
+
+/// Attach everything under `root` (with trailing slash) to a library.
+pub async fn assign_library(pool: &SqlitePool, root: &str, library_id: i64) -> Result<()> {
+    sqlx::query("UPDATE items SET library_id = ? WHERE path LIKE ? || '%' AND library_id IS NOT ?")
+        .bind(library_id)
+        .bind(root)
+        .bind(library_id)
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        "UPDATE shows SET library_id = ? WHERE folder LIKE ? || '%' AND library_id IS NOT ?",
+    )
+    .bind(library_id)
+    .bind(root)
+    .bind(library_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn libraries(pool: &SqlitePool, a: Access) -> Result<Vec<LibraryRow>> {
+    Ok(sqlx::query_as(
+        "SELECT id, name, kind, path FROM libraries
+         WHERE (? OR id IN (SELECT library_id FROM user_libraries WHERE user_id = ?))
+         ORDER BY name COLLATE NOCASE",
+    )
+    .bind(a.all)
+    .bind(a.user_id)
+    .fetch_all(pool)
+    .await?)
 }
 
 pub async fn get_setting<T: serde::de::DeserializeOwned>(

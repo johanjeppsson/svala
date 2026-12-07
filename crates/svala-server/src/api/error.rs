@@ -42,6 +42,12 @@ pub enum ErrorCode {
     Unprocessable,
     Busy,
     Internal,
+    /// Wrong PIN, pattern or password (401).
+    InvalidCredentials,
+    /// Admin action attempted without unlocking with the password first (403).
+    ElevationRequired,
+    /// Too many wrong sign-in attempts; wait and retry (429).
+    TooManyAttempts,
 }
 
 impl ErrorCode {
@@ -55,6 +61,9 @@ impl ErrorCode {
             ErrorCode::Unprocessable => StatusCode::UNPROCESSABLE_ENTITY,
             ErrorCode::Busy => StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InvalidCredentials => StatusCode::UNAUTHORIZED,
+            ErrorCode::ElevationRequired => StatusCode::FORBIDDEN,
+            ErrorCode::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
         }
     }
 
@@ -66,6 +75,7 @@ impl ErrorCode {
             404 => ErrorCode::NotFound,
             409 => ErrorCode::Conflict,
             422 => ErrorCode::Unprocessable,
+            429 => ErrorCode::TooManyAttempts,
             503 => ErrorCode::Busy,
             _ => ErrorCode::Internal,
         }

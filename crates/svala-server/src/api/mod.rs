@@ -2,16 +2,18 @@
 //!
 //! Conventions are documented in `docs/API.md`.
 
+pub mod auth;
 pub mod error;
 pub mod library;
 pub mod playback;
 pub mod system;
+pub mod users;
 
 use std::sync::Arc;
 
 use axum::Json;
 use axum::response::Html;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use utoipa::{OpenApi, ToSchema};
@@ -25,6 +27,19 @@ pub struct AppState {
     pub limits: Limits,
     pub sidecars: SidecarCache,
     pub subs: Arc<SubStore>,
+    pub login_guard: Arc<crate::accounts::LoginGuard>,
+}
+
+impl AppState {
+    pub fn new(pool: SqlitePool, limits: Limits, subs: Arc<SubStore>) -> Self {
+        AppState {
+            pool,
+            limits,
+            sidecars: SidecarCache::default(),
+            subs,
+            login_guard: Default::default(),
+        }
+    }
 }
 
 /// Declares a concrete list-envelope type (`{ "items": [...], "total": n }`). Concrete types give
@@ -43,6 +58,29 @@ macro_rules! page_type {
 
 page_type!(SeriesPage, library::Series, "A page of series.");
 page_type!(ItemPage, library::Item, "A page of items.");
+page_type!(ProfilePage, auth::Profile, "A page of sign-in profiles.");
+page_type!(UserPage, users::User, "A page of users.");
+page_type!(LibraryPage, users::Library, "A page of libraries.");
+
+/// Registers the authentication schemes: a bearer token, or the session cookie set at sign-in.
+struct SecuritySchemes;
+
+impl utoipa::Modify for SecuritySchemes {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        use utoipa::openapi::security::{
+            ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme,
+        };
+        let c = openapi.components.get_or_insert_with(Default::default);
+        c.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+        );
+        c.add_security_scheme(
+            "cookie",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(auth::COOKIE))),
+        );
+    }
+}
 
 #[derive(OpenApi)]
 #[openapi(
@@ -52,7 +90,22 @@ page_type!(ItemPage, library::Item, "A page of items.");
         description = "Svala media server API. Conventions: https://github.com/johanjeppsson/svala/blob/main/docs/API.md",
         license(name = "AGPL-3.0-or-later", identifier = "AGPL-3.0-or-later"),
     ),
+    modifiers(&SecuritySchemes),
     paths(
+        auth::setup,
+        auth::list_profiles,
+        auth::sign_in,
+        auth::sign_out,
+        auth::elevate,
+        auth::get_me,
+        users::list_users,
+        users::create_user,
+        users::get_user,
+        users::update_user,
+        users::delete_user,
+        users::set_lock,
+        users::set_password,
+        users::list_libraries,
         library::list_series,
         library::get_series,
         library::list_episodes,
@@ -70,6 +123,8 @@ page_type!(ItemPage, library::Item, "A page of items.");
         openapi_json,
     ),
     tags(
+        (name = "auth", description = "First-run setup, sign-in and the current user"),
+        (name = "users", description = "Manage users (profiles), their locks and library access"),
         (name = "library", description = "Browse series, episodes and movies"),
         (name = "playback", description = "Decide how to play an item, and fetch media and subtitles"),
         (name = "system", description = "Server information, settings and background jobs"),
@@ -92,6 +147,22 @@ pub fn openapi_pretty() -> String {
 
 pub fn router(state: AppState) -> axum::Router {
     let api = axum::Router::new()
+        .route("/setup", post(auth::setup))
+        .route("/auth/profiles", get(auth::list_profiles))
+        .route("/auth/sessions", post(auth::sign_in))
+        .route("/auth/sessions/current", delete(auth::sign_out))
+        .route("/auth/sessions/current/elevate", post(auth::elevate))
+        .route("/me", get(auth::get_me))
+        .route("/users", get(users::list_users).post(users::create_user))
+        .route(
+            "/users/{id}",
+            get(users::get_user)
+                .patch(users::update_user)
+                .delete(users::delete_user),
+        )
+        .route("/users/{id}/lock", put(users::set_lock))
+        .route("/users/{id}/password", put(users::set_password))
+        .route("/libraries", get(users::list_libraries))
         .route("/series", get(library::list_series))
         .route("/series/{id}", get(library::get_series))
         .route("/series/{id}/episodes", get(library::list_episodes))

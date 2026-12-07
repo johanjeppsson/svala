@@ -10,6 +10,7 @@ use tower_http::services::ServeFile;
 use utoipa::{IntoParams, ToSchema};
 
 use super::AppState;
+use super::auth::CurrentUser;
 use super::error::{ApiError, ApiResult, ErrorCode, Problem};
 use crate::plan::{self, ClientCaps, Mode};
 use crate::probe::MediaInfo;
@@ -124,8 +125,8 @@ pub(super) fn lang_label(l: Option<&str>) -> String {
     }
 }
 
-async fn load(s: &AppState, id: i64) -> ApiResult<(db::ItemRow, MediaInfo)> {
-    let row = db::item(&s.pool, id)
+async fn load(s: &AppState, me: &CurrentUser, id: i64) -> ApiResult<(db::ItemRow, MediaInfo)> {
+    let row = db::item(&s.pool, id, me.access())
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Item {id} does not exist.")))?;
     let media = row.media().ok_or_else(|| {
@@ -145,10 +146,13 @@ async fn load(s: &AppState, id: i64) -> ApiResult<(db::ItemRow, MediaInfo)> {
 /// Clients report their capabilities; the server picks the cheapest way to deliver the item
 /// (direct play → remux → audio-only transcode → full transcode) and returns the URL to play.
 #[utoipa::path(
-    post, path = "/api/v1/items/{id}/playback-plan", operation_id = "createPlaybackPlan", tag = "playback",
+    post, path = "/api/v1/items/{id}/playback-plan", operation_id = "createPlaybackPlan", 
+    security(("bearer" = []), ("cookie" = [])),
+    tag = "playback",
     params(("id" = i64, Path, description = "Item id")),
     request_body = PlaybackPlanRequest,
     responses(
+        (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, body = PlaybackPlan),
         (status = 400, body = Problem, content_type = "application/problem+json"),
         (status = 404, body = Problem, content_type = "application/problem+json"),
@@ -157,10 +161,11 @@ async fn load(s: &AppState, id: i64) -> ApiResult<(db::ItemRow, MediaInfo)> {
 )]
 pub async fn playback_plan(
     State(s): State<AppState>,
+    me: CurrentUser,
     Path(id): Path<i64>,
     Json(req): Json<PlaybackPlanRequest>,
 ) -> ApiResult<Json<PlaybackPlan>> {
-    let (row, media) = load(&s, id).await?;
+    let (row, media) = load(&s, &me, id).await?;
     if let Some(i) = req.audio_stream_index
         && !media.audio.iter().any(|a| a.index == i)
     {
@@ -287,9 +292,12 @@ pub async fn playback_plan(
 
 /// The original file, with HTTP range support (direct play).
 #[utoipa::path(
-    get, path = "/api/v1/items/{id}/file", operation_id = "getItemFile", tag = "playback",
+    get, path = "/api/v1/items/{id}/file", operation_id = "getItemFile", 
+    security(("bearer" = []), ("cookie" = [])),
+    tag = "playback",
     params(("id" = i64, Path, description = "Item id")),
     responses(
+        (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, description = "The file", content_type = "application/octet-stream"),
         (status = 206, description = "Partial content (range request)", content_type = "application/octet-stream"),
         (status = 404, body = Problem, content_type = "application/problem+json"),
@@ -297,10 +305,11 @@ pub async fn playback_plan(
 )]
 pub async fn file(
     State(s): State<AppState>,
+    me: CurrentUser,
     Path(id): Path<i64>,
     req: Request,
 ) -> ApiResult<Response> {
-    let row = db::item(&s.pool, id)
+    let row = db::item(&s.pool, id, me.access())
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Item {id} does not exist.")))?;
     s.limits.touch_direct_play();
@@ -333,9 +342,12 @@ pub struct StreamQuery {
 ///
 /// Clients normally use the `url` from a playback plan rather than building this themselves.
 #[utoipa::path(
-    get, path = "/api/v1/items/{id}/stream", operation_id = "getItemStream", tag = "playback",
+    get, path = "/api/v1/items/{id}/stream", operation_id = "getItemStream", 
+    security(("bearer" = []), ("cookie" = [])),
+    tag = "playback",
     params(("id" = i64, Path, description = "Item id"), StreamQuery),
     responses(
+        (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, description = "Fragmented MP4 stream", content_type = "video/mp4"),
         (status = 404, body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "Too many concurrent streams", body = Problem, content_type = "application/problem+json"),
@@ -343,10 +355,11 @@ pub struct StreamQuery {
 )]
 pub async fn stream_item(
     State(s): State<AppState>,
+    me: CurrentUser,
     Path(id): Path<i64>,
     Query(q): Query<StreamQuery>,
 ) -> ApiResult<Response> {
-    let (row, media) = load(&s, id).await?;
+    let (row, media) = load(&s, &me, id).await?;
     let sem = if q.video == VideoOut::H264 {
         &s.limits.transcode
     } else {
@@ -376,21 +389,25 @@ pub async fn stream_item(
 
 /// A subtitle track as WebVTT. Timestamps are relative to the start of the file.
 #[utoipa::path(
-    get, path = "/api/v1/items/{id}/subtitles/{subtitle_id}", operation_id = "getSubtitle", tag = "playback",
+    get, path = "/api/v1/items/{id}/subtitles/{subtitle_id}", operation_id = "getSubtitle", 
+    security(("bearer" = []), ("cookie" = [])),
+    tag = "playback",
     params(
         ("id" = i64, Path, description = "Item id"),
         ("subtitle_id" = String, Path, description = "A subtitle `id` from the playback plan"),
     ),
     responses(
+        (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, description = "WebVTT", content_type = "text/vtt"),
         (status = 404, body = Problem, content_type = "application/problem+json"),
     )
 )]
 pub async fn subtitle(
     State(s): State<AppState>,
+    me: CurrentUser,
     Path((id, subtitle_id)): Path<(i64, String)>,
 ) -> ApiResult<Response> {
-    let row = db::item(&s.pool, id)
+    let row = db::item(&s.pool, id, me.access())
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Item {id} does not exist.")))?;
     let missing =
