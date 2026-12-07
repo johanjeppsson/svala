@@ -241,11 +241,14 @@ pub async fn create_library(
     Ok((StatusCode::CREATED, Json(library_response(&s, row).await?)).into_response())
 }
 
-/// Library changes. The folder and kind can't change: add a new library instead.
+/// Library changes. The folder can't change: add a new library instead.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateLibraryRequest {
     pub name: Option<String>,
+    /// A change rescans the library (without re-analysing files) to sort its videos into
+    /// series and movies again; videos that change kind are identified again.
+    pub kind: Option<LibraryKind>,
     /// Null to follow the server-wide setting again. A change re-fetches the library's metadata.
     #[serde(default, deserialize_with = "nullable")]
     #[schema(value_type = Option<String>)]
@@ -261,7 +264,7 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-/// Change a library's name or metadata language.
+/// Change a library's name, kind or metadata language.
 #[utoipa::path(
     patch, path = "/api/v1/libraries/{id}", tag = "library", operation_id = "updateLibrary",
     security(("bearer" = []), ("cookie" = [])),
@@ -295,6 +298,19 @@ pub async fn update_library(
             ));
         }
         db::rename_library(&s.pool, id, &name).await?;
+    }
+    if let Some(kind) = req.kind
+        && kind.db() != old.kind
+    {
+        // Not while a scan is sorting files the old way: that one is cancelled first.
+        let pool = s.pool.clone();
+        s.jobs
+            .with_library_idle(id, async || {
+                db::set_library_kind(&pool, id, kind.db()).await
+            })
+            .await?;
+        tracing::info!(library = id, kind = kind.db(), "library kind changed");
+        s.jobs.enqueue_scan(id, "manual").await?;
     }
     if let Some(l) = &req.metadata_language
         && *l != old.metadata_language

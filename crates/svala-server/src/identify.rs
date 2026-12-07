@@ -492,6 +492,46 @@ pub struct Config {
 }
 
 /// A TMDB client from the saved settings, or None if no token is set.
+/// A show or movie named by id instead of title, e.g. pasted from IMDb or TMDB.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reference {
+    /// IMDb id (`tt…`), from an id or an imdb.com link.
+    Imdb(String),
+    /// TVDB id, written `tvdb:123`.
+    Tvdb(String),
+    /// TMDB id, from a themoviedb.org link (which says whether it's a show) or `tmdb:123`.
+    Tmdb { tv: Option<bool>, id: i64 },
+}
+
+/// Recognises an id or link in a search box. Plain numbers are titles ("1917"), not ids.
+pub fn reference(q: &str) -> Option<Reference> {
+    static IMDB: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)(?:^|[^a-z0-9])(tt\d{6,10})(?:$|[^0-9])").unwrap());
+    static TMDB_URL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)themoviedb\.org/(tv|movie)/(\d+)").unwrap());
+    static PREFIXED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^\s*(tmdb|tvdb)(?:id)?\s*[:=-]\s*(\d+)\s*$").unwrap());
+    let q = q.trim();
+    if let Some(c) = TMDB_URL.captures(q) {
+        return Some(Reference::Tmdb {
+            tv: Some(c[1].eq_ignore_ascii_case("tv")),
+            id: c[2].parse().ok()?,
+        });
+    }
+    if let Some(c) = IMDB.captures(q) {
+        return Some(Reference::Imdb(c[1].to_lowercase()));
+    }
+    let c = PREFIXED.captures(q)?;
+    Some(if c[1].eq_ignore_ascii_case("tmdb") {
+        Reference::Tmdb {
+            tv: None,
+            id: c[2].parse().ok()?,
+        }
+    } else {
+        Reference::Tvdb(c[2].to_owned())
+    })
+}
+
 /// Whether a metadata language looks like `en` or `en-US`.
 pub fn valid_language(l: &str) -> bool {
     let b = l.as_bytes();
@@ -1136,6 +1176,39 @@ mod tests {
         assert!(similarity("Lost Harbour", "Lost Harbour 2") < 0.75);
         assert!(similarity("Ice Harbour", "Harbour of Ice") < 0.9);
         assert!(similarity("The Glow Requiem for Ada", "The Glow: A Requiem for Ada") >= 0.95);
+    }
+
+    #[test]
+    fn references() {
+        assert_eq!(
+            reference("https://www.imdb.com/title/tt0000123/?ref_=x"),
+            Some(Reference::Imdb("tt0000123".into()))
+        );
+        assert_eq!(
+            reference(" tt0000123 "),
+            Some(Reference::Imdb("tt0000123".into()))
+        );
+        assert_eq!(
+            reference("https://www.themoviedb.org/tv/4242-some-show?language=sv-SE"),
+            Some(Reference::Tmdb {
+                tv: Some(true),
+                id: 4242
+            })
+        );
+        assert_eq!(
+            reference("themoviedb.org/movie/77"),
+            Some(Reference::Tmdb {
+                tv: Some(false),
+                id: 77
+            })
+        );
+        assert_eq!(
+            reference("tmdb:77"),
+            Some(Reference::Tmdb { tv: None, id: 77 })
+        );
+        assert_eq!(reference("TVDB-5"), Some(Reference::Tvdb("5".into())));
+        assert_eq!(reference("1917"), None);
+        assert_eq!(reference("Pattern tt Show"), None);
     }
 
     #[test]

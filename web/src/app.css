@@ -30,6 +30,7 @@ a.card:hover, a.card:focus-visible { border-color: var(--accent); transform: tra
 .card.plain { background: none; border: none; padding: 0; }
 .card.plain .art { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .15s; }
 a.card.plain:hover .art, a.card.plain:focus-visible .art { outline-color: var(--accent); }
+.row.poster-row { grid-auto-columns: 150px; gap: 16px; }
 .posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 22px 16px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
 

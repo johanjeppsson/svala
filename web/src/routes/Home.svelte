@@ -1,71 +1,67 @@
 <script lang="ts">
-  import Art from '../components/Art.svelte';
   import ItemCard from '../components/ItemCard.svelte';
-  import { all, api, client, errorMessage, type S } from '../lib/api/client';
-  import { ui } from '../lib/ui.svelte';
+  import MovieCard from '../components/MovieCard.svelte';
+  import SeriesCard from '../components/SeriesCard.svelte';
+  import { api, client, errorMessage, type S } from '../lib/api/client';
+  import { libraries } from '../lib/libraries.svelte';
 
-  let series = $state<S['Series'][]>([]);
+  type Shelf = { library: S['Library']; series: S['Series'][]; movies: S['Item'][] };
+
   let cont = $state<S['Item'][]>([]);
   let next = $state<S['Item'][]>([]);
+  let shelves = $state<Shelf[]>([]);
   let loaded = $state(false);
   let error = $state('');
 
-  async function load() {
+  const SHELF = 24;
+
+  async function load(libs: S['Library'][]) {
     try {
       const page = { params: { query: { limit: 20 } } };
-      [series, cont, next] = await Promise.all([
-        all((offset) => client.GET('/api/v1/series', { params: { query: { offset, limit: 500 } } })),
+      [cont, next, shelves] = await Promise.all([
         api(() => client.GET('/api/v1/me/continue-watching', page)).then((p) => p.items),
         api(() => client.GET('/api/v1/me/next-up', page)).then((p) => p.items),
+        Promise.all(
+          libs.map(async (library) => {
+            const q = { params: { query: { library_id: library.id, limit: SHELF } } };
+            const [series, movies] = await Promise.all([
+              library.kind === 'movies' ? [] : api(() => client.GET('/api/v1/series', q)).then((p) => p.items),
+              library.kind === 'tv' ? [] : api(() => client.GET('/api/v1/movies', q)).then((p) => p.items),
+            ]);
+            return { library, series, movies };
+          }),
+        ),
       ]);
     } catch (x) {
       error = errorMessage(x);
     }
     loaded = true;
   }
-  load();
-
-  const filtered = $derived(
-    ui.filter ? series.filter((s) => s.title.toLowerCase().includes(ui.filter.toLowerCase())) : series,
-  );
+  $effect(() => {
+    load(libraries.list);
+  });
 </script>
 
 <div class="page">
   {#if error}<div class="empty">{error}</div>{/if}
-  {#if !ui.filter}
-    {#if cont.length}
-      <h3 class="section">Continue watching</h3>
-      <div class="row">{#each cont as i (i.id)}<ItemCard item={i} />{/each}</div>
-    {/if}
-    {#if next.length}
-      <h3 class="section">Next up</h3>
-      <div class="row">{#each next as i (i.id)}<ItemCard item={i} />{/each}</div>
-    {/if}
+  {#if cont.length}
+    <h3 class="section">Continue watching</h3>
+    <div class="row">{#each cont as i (i.id)}<ItemCard item={i} />{/each}</div>
   {/if}
-  <h3 class="section">Series</h3>
-  {#if loaded && !series.length}
-    <div class="empty">No series yet. An admin can add a library under <a href="/admin/libraries">Admin → Libraries</a>.</div>
+  {#if next.length}
+    <h3 class="section">Next up</h3>
+    <div class="row">{#each next as i (i.id)}<ItemCard item={i} />{/each}</div>
   {/if}
-  <div class="posters">
-    {#each filtered as s (s.id)}
-      <a class="card plain" href="/series/{s.id}">
-        <Art url={s.images.poster} title={s.title}>
-          {#if s.played_episode_count}
-            <div class="bar over"><div style:width="{(100 * s.played_episode_count) / s.episode_count}%"></div></div>
-          {/if}
-        </Art>
-        <div class="t">{s.title}</div>
-        <div class="dim small">
-          {s.year ?? ''}
-          {s.year ? '·' : ''}
-          {s.played_episode_count ? `${s.played_episode_count}/${s.episode_count} watched` : `${s.episode_count} episodes`}
-        </div>
-      </a>
-    {/each}
-  </div>
+  {#each shelves as sh (sh.library.id)}
+    {#if sh.series.length || sh.movies.length}
+      <h3 class="section"><a class="plain" href="/library/{sh.library.id}">{sh.library.name} ›</a></h3>
+      <div class="row poster-row">
+        {#each sh.series as s (s.id)}<SeriesCard series={s} />{/each}
+        {#each sh.movies as m (m.id)}<MovieCard movie={m} />{/each}
+      </div>
+    {/if}
+  {/each}
+  {#if loaded && !libraries.list.length}
+    <div class="empty">Nothing here yet. An admin can add a library under <a href="/admin/libraries">Admin → Libraries</a>.</div>
+  {/if}
 </div>
-
-<style>
-  .t { font-weight: 600; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .over { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0; }
-</style>

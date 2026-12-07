@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LanguageSelect from '../../components/LanguageSelect.svelte';
   import { api, client, errorMessage, type S } from '../../lib/api/client';
   import { toast } from '../../lib/toast.svelte';
 
@@ -91,8 +92,8 @@
           save({ metadata_language: language }, 'metadata language');
         }}
       >
-        <input bind:value={language} style="width:120px" aria-label="Metadata language" />
-        <span class="dim small">Language for titles and plots, e.g. <code>en-US</code> or <code>sv-SE</code>. Changing it fetches everything again.</span>
+        <LanguageSelect bind:value={language} />
+        <span class="dim small">Language for titles and plots. Libraries can have their own (Libraries → Edit). Changing it fetches everything again.</span>
         <button class="ghost" disabled={language === settings.metadata_language}>Save</button>
       </form>
     </div>

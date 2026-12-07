@@ -131,14 +131,14 @@
     </div>
 
     <form class="hstack search" onsubmit={search}>
-      <input bind:value={query} placeholder="Title" aria-label="Title to search for" style="flex:1" />
+      <input bind:value={query} placeholder="Title, or an IMDb / TMDB link" aria-label="Title, or an IMDb or TMDB link or id" style="flex:1" />
       <input type="number" bind:value={year} placeholder="Year" aria-label="Year" style="width:90px" />
       <button disabled={busy || !query.trim()}>Search TMDB</button>
     </form>
 
     {@const list = results ?? match.candidates}
     {#if results && !results.length}
-      <div class="empty">Nothing found. Try fewer words, or the original title.</div>
+      <div class="empty">Nothing found. Try fewer words, the original title, or paste the IMDb or TMDB page's link.</div>
     {:else if list.length}
       {#if !results}<div class="dim small">Candidates from the last automatic search:</div>{/if}
       <div class="cands">

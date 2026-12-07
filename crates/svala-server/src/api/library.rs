@@ -27,6 +27,33 @@ pub struct ListQuery {
     pub limit: Option<i64>,
 }
 
+/// Paging and filtering for series and movies.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct BrowseQuery {
+    /// Only those in this library.
+    pub library_id: Option<i64>,
+    /// Case-insensitive substring filter on the title.
+    pub q: Option<String>,
+    /// Number of items to skip.
+    #[param(minimum = 0, default = 0)]
+    pub offset: Option<i64>,
+    /// Maximum number of items to return (1–500).
+    #[param(minimum = 1, maximum = 500, default = 100)]
+    pub limit: Option<i64>,
+}
+
+impl BrowseQuery {
+    fn params(&self) -> ApiResult<db::ListParams> {
+        ListQuery {
+            q: self.q.clone(),
+            offset: self.offset,
+            limit: self.limit,
+        }
+        .params()
+    }
+}
+
 impl ListQuery {
     pub fn params(&self) -> ApiResult<db::ListParams> {
         let offset = self.offset.unwrap_or(0);
@@ -244,7 +271,7 @@ impl Item {
     get, path = "/api/v1/series", operation_id = "listSeries", 
     security(("bearer" = []), ("cookie" = [])),
     tag = "library",
-    params(ListQuery),
+    params(BrowseQuery),
     responses(
         (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, body = SeriesPage),
@@ -254,9 +281,9 @@ impl Item {
 pub async fn list_series(
     State(s): State<AppState>,
     me: CurrentUser,
-    Query(q): Query<ListQuery>,
+    Query(q): Query<BrowseQuery>,
 ) -> ApiResult<Json<SeriesPage>> {
-    let (rows, total) = db::list_series(&s.pool, &q.params()?, me.access()).await?;
+    let (rows, total) = db::list_series(&s.pool, &q.params()?, q.library_id, me.access()).await?;
     Ok(Json(SeriesPage {
         items: rows.into_iter().map(Series::from).collect(),
         total,
@@ -337,7 +364,7 @@ pub async fn list_episodes(
     get, path = "/api/v1/movies", operation_id = "listMovies", 
     security(("bearer" = []), ("cookie" = [])),
     tag = "library",
-    params(ListQuery),
+    params(BrowseQuery),
     responses(
         (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, body = ItemPage),
@@ -347,9 +374,9 @@ pub async fn list_episodes(
 pub async fn list_movies(
     State(s): State<AppState>,
     me: CurrentUser,
-    Query(q): Query<ListQuery>,
+    Query(q): Query<BrowseQuery>,
 ) -> ApiResult<Json<ItemPage>> {
-    let (rows, total) = db::list_movies(&s.pool, &q.params()?, me.access()).await?;
+    let (rows, total) = db::list_movies(&s.pool, &q.params()?, q.library_id, me.access()).await?;
     Ok(Json(ItemPage {
         items: with_user_data(&s, me.user.id, &rows).await?,
         total,

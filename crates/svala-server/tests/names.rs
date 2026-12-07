@@ -196,3 +196,70 @@ async fn mixed_libraries_hold_series_and_movies() {
         .unwrap();
     assert_eq!(kids_lib["kind"], "mixed");
 }
+
+#[tokio::test]
+async fn a_library_can_change_kind() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    let sample = env
+        .root
+        .join("Movies/Some Film (2001)/Some.Film.2001.1080p.mkv");
+    let kids = env.root.join("Kids");
+    for f in ["Loose Film.mkv", "Cartoon/S01/Cartoon_S01E01_Pilot.mkv"] {
+        let p = kids.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::copy(&sample, &p).unwrap();
+    }
+    // Added as TV by mistake: the loose film becomes a "series" of its own.
+    scan::scan(&env.pool, &kids, scan::LibKind::Tv, 2)
+        .await
+        .unwrap();
+    let app = app(&env, false).await;
+    let libs = json_call(&app, "GET", "/api/v1/libraries", None).await;
+    let id = libs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["name"] == "Kids")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let in_lib = |what: &str| format!("/api/v1/{what}?library_id={id}");
+    assert_eq!(
+        json_call(&app, "GET", &in_lib("series"), None).await["total"],
+        2
+    );
+    assert_eq!(
+        json_call(&app, "GET", &in_lib("movies"), None).await["total"],
+        0
+    );
+
+    let lib = json_call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/libraries/{id}"),
+        Some(json!({"kind": "mixed"})),
+    )
+    .await;
+    assert_eq!(lib["kind"], "mixed");
+    let scan = wait_for_job(&app, lib["active_scan_job_id"].as_i64().unwrap()).await;
+    assert_eq!(scan["state"], "succeeded", "{scan}");
+    assert_eq!(
+        scan["scan_result"]["probed"], 0,
+        "files aren't analysed again"
+    );
+
+    let series = json_call(&app, "GET", &in_lib("series"), None).await;
+    assert_eq!(series["total"], 1);
+    assert_eq!(series["items"][0]["title"], "Cartoon");
+    let movies = json_call(&app, "GET", &in_lib("movies"), None).await;
+    assert_eq!(movies["total"], 1);
+    assert_eq!(movies["items"][0]["title"], "Loose Film");
+    // Other libraries are left out.
+    assert_eq!(
+        json_call(&app, "GET", "/api/v1/movies", None).await["total"],
+        2
+    );
+}

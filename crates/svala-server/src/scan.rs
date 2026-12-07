@@ -532,12 +532,14 @@ pub async fn scan_library(
             if ctl.cancel.load(Ordering::Relaxed) {
                 return Err(Cancelled.into());
             }
-            let show_id = if kind.episode(&root, &p) {
+            let episode = kind.episode(&root, &p);
+            let show_id = if episode {
                 Some(ensure_show(pool, &show_folder(&root, &p), &mut show_cache).await?)
             } else {
                 None
             };
-            db::update_item_sources(pool, &p.to_string_lossy(), show_id, &src).await?;
+            let item_kind = if episode { "episode" } else { "movie" };
+            db::update_item_sources(pool, &p.to_string_lossy(), item_kind, show_id, &src).await?;
         }
         sqlx::query("UPDATE libraries SET names_version = ? WHERE id = ?")
             .bind(NAMES_VERSION)
