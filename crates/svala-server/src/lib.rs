@@ -11,3 +11,4 @@ pub mod report;
 pub mod scan;
 pub mod stream;
 pub mod subs;
+pub mod watch;

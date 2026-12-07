@@ -55,6 +55,8 @@ pub struct Series {
     /// External ids by provider, e.g. `{"tvdb": "12345", "imdb": "tt0000001"}`.
     pub provider_ids: BTreeMap<String, String>,
     pub episode_count: i64,
+    /// Episodes the signed-in user has played.
+    pub played_episode_count: i64,
 }
 
 impl From<db::ShowRow> for Series {
@@ -66,6 +68,7 @@ impl From<db::ShowRow> for Series {
             overview: r.plot,
             provider_ids: serde_json::from_str(&r.ids).unwrap_or_default(),
             episode_count: r.episodes,
+            played_episode_count: r.played_episodes,
         }
     }
 }
@@ -96,6 +99,8 @@ pub struct Item {
     pub title: String,
     /// Set for episodes.
     pub series_id: Option<i64>,
+    /// Set for episodes.
+    pub series_title: Option<String>,
     pub season_number: Option<i64>,
     pub episode_number: Option<i64>,
     pub year: Option<i64>,
@@ -109,10 +114,49 @@ pub struct Item {
     pub size_bytes: i64,
     /// Set when the file couldn't be analysed; such items can't be played.
     pub probe_error: Option<String>,
+    /// The signed-in user's watch state.
+    pub user_data: UserItemData,
 }
 
-impl From<&db::ItemRow> for Item {
-    fn from(r: &db::ItemRow) -> Self {
+/// A user's watch state for an item.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UserItemData {
+    /// Where to resume; 0 means start from the beginning.
+    pub position_seconds: f64,
+    /// Watched to the end (or marked played). Stays true while rewatching.
+    pub played: bool,
+    pub play_count: i64,
+    /// RFC 3339 timestamp of the last progress report or mark-played (null if never).
+    pub last_played_at: Option<String>,
+}
+
+impl From<&crate::watch::StateRow> for UserItemData {
+    fn from(s: &crate::watch::StateRow) -> Self {
+        UserItemData {
+            position_seconds: s.position_seconds,
+            played: s.played,
+            play_count: s.play_count,
+            last_played_at: s.last_played_at.map(super::auth::rfc3339),
+        }
+    }
+}
+
+/// Items with the user's watch state attached.
+pub async fn with_user_data(
+    s: &AppState,
+    user_id: i64,
+    rows: &[db::ItemRow],
+) -> ApiResult<Vec<Item>> {
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let states = crate::watch::states(&s.pool, user_id, &ids).await?;
+    Ok(rows
+        .iter()
+        .map(|r| Item::new(r, states.get(&r.id).cloned().unwrap_or_default()))
+        .collect())
+}
+
+impl Item {
+    pub fn new(r: &db::ItemRow, state: crate::watch::StateRow) -> Self {
         let media = r.media();
         Item {
             id: r.id,
@@ -123,6 +167,7 @@ impl From<&db::ItemRow> for Item {
             },
             title: r.title.clone(),
             series_id: r.show_id,
+            series_title: r.series_title.clone(),
             season_number: r.season,
             episode_number: r.episode,
             year: r.year,
@@ -145,6 +190,7 @@ impl From<&db::ItemRow> for Item {
                 .unwrap_or_default(),
             size_bytes: r.size,
             probe_error: r.probe_error.clone(),
+            user_data: UserItemData::from(&state),
         }
     }
 }
@@ -237,7 +283,7 @@ pub async fn list_episodes(
     .params()?;
     let (rows, total) = db::list_episodes(&s.pool, id, q.season, &p, me.access()).await?;
     Ok(Json(ItemPage {
-        items: rows.iter().map(Item::from).collect(),
+        items: with_user_data(&s, me.user.id, &rows).await?,
         total,
     }))
 }
@@ -261,7 +307,7 @@ pub async fn list_movies(
 ) -> ApiResult<Json<ItemPage>> {
     let (rows, total) = db::list_movies(&s.pool, &q.params()?, me.access()).await?;
     Ok(Json(ItemPage {
-        items: rows.iter().map(Item::from).collect(),
+        items: with_user_data(&s, me.user.id, &rows).await?,
         total,
     }))
 }
@@ -286,5 +332,6 @@ pub async fn get_item(
     let row = db::item(&s.pool, id, me.access())
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Item {id} does not exist.")))?;
-    Ok(Json(Item::from(&row)))
+    let state = crate::watch::state(&s.pool, me.user.id, row.id).await?;
+    Ok(Json(Item::new(&row, state)))
 }

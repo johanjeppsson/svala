@@ -721,6 +721,459 @@
         ]
       }
     },
+    "/api/v1/me/continue-watching": {
+      "get": {
+        "tags": [
+          "watch"
+        ],
+        "summary": "Partly watched movies and episodes, most recently watched first.",
+        "operationId": "listContinueWatching",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of items to return (1–500).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/items/{id}/played": {
+      "put": {
+        "tags": [
+          "watch"
+        ],
+        "summary": "Mark an item played.",
+        "operationId": "markPlayed",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserItemData"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "watch"
+        ],
+        "summary": "Mark an item unplayed (also clears the resume point).",
+        "operationId": "markUnplayed",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserItemData"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/items/{id}/progress": {
+      "put": {
+        "tags": [
+          "watch"
+        ],
+        "summary": "Report playback progress.",
+        "description": "Clients call this every ~10 seconds while playing, and on pause and stop. Near the end (90 %)\nthe item is marked played and the resume point resets. Positions in the first 30 seconds (10 %\nfor short items) don't create a resume point.",
+        "operationId": "reportProgress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserItemData"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/next-up": {
+      "get": {
+        "tags": [
+          "watch"
+        ],
+        "summary": "The next episode to watch in each series you're watching, most recently watched series first.",
+        "description": "That's the first unplayed episode after the one you played most recently. Series whose next\nepisode is already partly watched are omitted, since it's in continue watching.",
+        "operationId": "listNextUp",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of items to return (1–500).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/series/{id}/played": {
+      "put": {
+        "tags": [
+          "watch"
+        ],
+        "summary": "Mark every episode of a series played.",
+        "operationId": "markSeriesPlayed",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Series id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Series"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "watch"
+        ],
+        "summary": "Mark every episode of a series unplayed.",
+        "operationId": "markSeriesUnplayed",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Series id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Series"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/movies": {
       "get": {
         "tags": [
@@ -2151,7 +2604,8 @@
           "title",
           "provider_ids",
           "file_name",
-          "size_bytes"
+          "size_bytes",
+          "user_data"
         ],
         "properties": {
           "container": {
@@ -2222,12 +2676,23 @@
             "format": "int64",
             "description": "Set for episodes."
           },
+          "series_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set for episodes."
+          },
           "size_bytes": {
             "type": "integer",
             "format": "int64"
           },
           "title": {
             "type": "string"
+          },
+          "user_data": {
+            "$ref": "#/components/schemas/UserItemData",
+            "description": "The signed-in user's watch state."
           },
           "video": {
             "oneOf": [
@@ -2708,6 +3173,21 @@
           }
         }
       },
+      "ProgressRequest": {
+        "type": "object",
+        "description": "Playback position report.",
+        "required": [
+          "position_seconds"
+        ],
+        "properties": {
+          "position_seconds": {
+            "type": "number",
+            "format": "double",
+            "description": "Current position from the start of the item (not of the current stream)."
+          }
+        },
+        "additionalProperties": false
+      },
       "Role": {
         "type": "string",
         "description": "Role of a user.",
@@ -2799,7 +3279,8 @@
           "id",
           "title",
           "provider_ids",
-          "episode_count"
+          "episode_count",
+          "played_episode_count"
         ],
         "properties": {
           "episode_count": {
@@ -2815,6 +3296,11 @@
               "string",
               "null"
             ]
+          },
+          "played_episode_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Episodes the signed-in user has played."
           },
           "provider_ids": {
             "type": "object",
@@ -3259,6 +3745,37 @@
           }
         }
       },
+      "UserItemData": {
+        "type": "object",
+        "description": "A user's watch state for an item.",
+        "required": [
+          "position_seconds",
+          "played",
+          "play_count"
+        ],
+        "properties": {
+          "last_played_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339 timestamp of the last progress report or mark-played (null if never)."
+          },
+          "play_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "played": {
+            "type": "boolean",
+            "description": "Watched to the end (or marked played). Stays true while rewatching."
+          },
+          "position_seconds": {
+            "type": "number",
+            "format": "double",
+            "description": "Where to resume; 0 means start from the beginning."
+          }
+        }
+      },
       "UserPage": {
         "type": "object",
         "description": "A page of users.",
@@ -3332,6 +3849,10 @@
     {
       "name": "users",
       "description": "Manage users (profiles), their locks and library access"
+    },
+    {
+      "name": "watch",
+      "description": "Your watch state: resume points, played flags, continue watching, next up"
     },
     {
       "name": "library",

@@ -8,6 +8,7 @@ pub mod library;
 pub mod playback;
 pub mod system;
 pub mod users;
+pub mod watch;
 
 use std::sync::Arc;
 
@@ -106,6 +107,13 @@ impl utoipa::Modify for SecuritySchemes {
         users::set_lock,
         users::set_password,
         users::list_libraries,
+        watch::report_progress,
+        watch::mark_played,
+        watch::mark_unplayed,
+        watch::mark_series_played,
+        watch::mark_series_unplayed,
+        watch::continue_watching,
+        watch::next_up,
         library::list_series,
         library::get_series,
         library::list_episodes,
@@ -125,6 +133,7 @@ impl utoipa::Modify for SecuritySchemes {
     tags(
         (name = "auth", description = "First-run setup, sign-in and the current user"),
         (name = "users", description = "Manage users (profiles), their locks and library access"),
+        (name = "watch", description = "Your watch state: resume points, played flags, continue watching, next up"),
         (name = "library", description = "Browse series, episodes and movies"),
         (name = "playback", description = "Decide how to play an item, and fetch media and subtitles"),
         (name = "system", description = "Server information, settings and background jobs"),
@@ -163,6 +172,17 @@ pub fn router(state: AppState) -> axum::Router {
         .route("/users/{id}/lock", put(users::set_lock))
         .route("/users/{id}/password", put(users::set_password))
         .route("/libraries", get(users::list_libraries))
+        .route("/me/items/{id}/progress", put(watch::report_progress))
+        .route(
+            "/me/items/{id}/played",
+            put(watch::mark_played).delete(watch::mark_unplayed),
+        )
+        .route(
+            "/me/series/{id}/played",
+            put(watch::mark_series_played).delete(watch::mark_series_unplayed),
+        )
+        .route("/me/continue-watching", get(watch::continue_watching))
+        .route("/me/next-up", get(watch::next_up))
         .route("/series", get(library::list_series))
         .route("/series/{id}", get(library::get_series))
         .route("/series/{id}/episodes", get(library::list_episodes))
