@@ -4,6 +4,8 @@
   import { api, client, errorMessage, type S } from '../lib/api/client';
   import { CAPS } from '../lib/caps';
   import { epCode, fmtTime, videoLabel } from '../lib/format';
+  import IdentifyDialog from '../components/IdentifyDialog.svelte';
+  import { isAdmin } from '../lib/session.svelte';
 
   let { id }: { id: number } = $props();
 
@@ -19,6 +21,7 @@
   let subStatus = $state('');
   let resumedAt = $state(0);
   let started = false;
+  let identifying = $state(false);
   let lastReport = 0;
 
   const position = () => offset + (video?.currentTime ?? 0);
@@ -171,6 +174,9 @@
         <h2 class="title">
           {#if item.series_title}<a href="/series/{item.series_id}">{item.series_title}</a> · {epCode(item)} ·{/if}
           {item.title}
+          {#if item.kind === 'movie' && isAdmin()}
+            <button class="ghost small" type="button" onclick={() => (identifying = true)}>Identify…</button>
+          {/if}
         </h2>
         {#if item.overview}<p class="dim">{item.overview}</p>{/if}
       </div>
@@ -222,6 +228,20 @@
     </div>
   {/if}
 </div>
+
+{#if item && item.kind === 'movie' && isAdmin()}
+  <IdentifyDialog
+    kind="movie"
+    id={item.id}
+    title={item.title}
+    open={identifying}
+    onclose={() => (identifying = false)}
+    onchange={async () => {
+      // New title and plot; playback continues undisturbed.
+      item = await api(() => client.GET('/api/v1/items/{id}', { params: { path: { id } } }));
+    }}
+  />
+{/if}
 
 <style>
   .player { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; margin-top: 12px; }

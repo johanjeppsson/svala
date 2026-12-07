@@ -1,9 +1,11 @@
 <script lang="ts">
   import Modal from '../../components/Modal.svelte';
   import FolderPicker from '../../components/FolderPicker.svelte';
+  import LanguageSelect from '../../components/LanguageSelect.svelte';
   import { api, client, errorMessage, type S } from '../../lib/api/client';
   import { ago } from '../../lib/format';
   import { toast } from '../../lib/toast.svelte';
+  import { loadLibraries } from '../../lib/libraries.svelte';
 
   let libraries = $state<S['Library'][]>([]);
   let jobs = $state<Record<number, S['Job']>>({});
@@ -16,6 +18,7 @@
   let editing = $state<S['Library'] | null>(null);
   let editName = $state('');
   let editLanguage = $state('');
+  let editKind = $state<S['LibraryKind']>('tv');
   let editError = $state('');
 
   const KIND: Record<S['LibraryKind'], string> = { tv: 'TV', movies: 'Movies', mixed: 'Mixed' };
@@ -23,6 +26,7 @@
   async function load() {
     try {
       libraries = (await api(() => client.GET('/api/v1/libraries', { params: { query: { limit: 500 } } }))).items;
+      loadLibraries();
       for (const l of libraries) {
         if (l.active_scan_job_id)
           jobs[l.id] = await api(() => client.GET('/api/v1/system/jobs/{id}', { params: { path: { id: l.active_scan_job_id! } } }));
@@ -57,6 +61,7 @@
     editing = l;
     editName = l.name;
     editLanguage = l.metadata_language ?? '';
+    editKind = l.kind;
     editError = '';
   }
 
@@ -70,11 +75,18 @@
           params: { path: { id: l.id } },
           body: {
             ...(editName.trim() !== l.name ? { name: editName.trim() } : {}),
+            ...(editKind !== l.kind ? { kind: editKind } : {}),
             ...(lang !== (l.metadata_language ?? null) ? { metadata_language: lang } : {}),
           },
         }),
       );
-      toast(lang !== (l.metadata_language ?? null) ? `Saved. Fetching ${l.name}'s metadata again…` : 'Saved');
+      toast(
+        editKind !== l.kind
+          ? `Saved. Rescanning ${l.name}…`
+          : lang !== (l.metadata_language ?? null)
+            ? `Saved. Fetching ${l.name}'s metadata again…`
+            : 'Saved',
+      );
       editing = null;
       load();
     } catch (x) {
@@ -150,9 +162,9 @@
       </select>
     </label>
     <label class="field">Name (optional, defaults to the folder name)<input bind:value={name} maxlength="60" /></label>
-    <label class="field">Metadata language (optional)
-      <input bind:value={language} placeholder="Server default" style="width:160px" />
-      <span class="dim small">For a folder named in another language, e.g. <code>sv-SE</code> for Swedish titles.</span>
+    <label class="field">Metadata language
+      <LanguageSelect bind:value={language} defaultLabel="Server default (Settings)" />
+      <span class="dim small">For a folder named in another language, e.g. Swedish for Swedish titles.</span>
     </label>
     <div class="err">{error}</div>
     <div class="hstack"><span class="spacer"></span>
@@ -164,8 +176,19 @@
 <Modal open={!!editing} title="Edit library" onclose={() => (editing = null)} width={480}>
   <form class="stack" onsubmit={saveEdit}>
     <label class="field">Name<input bind:value={editName} maxlength="60" /></label>
+    <label class="field">Kind
+      <select bind:value={editKind}>
+        <option value="tv">TV shows (one folder per show)</option>
+        <option value="movies">Movies</option>
+        <option value="mixed">Mixed: series and movies together</option>
+      </select>
+      {#if editing && editKind !== editing.kind}
+        <span class="dim small">Saving rescans the library to sort its videos again. Files aren't analysed again, and watch
+          progress is kept; videos that change between series and movie are identified again.</span>
+      {/if}
+    </label>
     <label class="field">Metadata language
-      <input bind:value={editLanguage} placeholder="Server default" style="width:160px" />
+      <LanguageSelect bind:value={editLanguage} defaultLabel="Server default (Settings)" />
       <span class="dim small">
         Language of titles and plots from TMDB, and of the names searched for. Leave empty to use the server default
         (Settings). Changing it fetches this library's metadata again.

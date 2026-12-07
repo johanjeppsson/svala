@@ -136,7 +136,8 @@ pub struct MatchQuery {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct CandidateQuery {
-    /// Title to search for.
+    /// Title to search for, or an id or link: an IMDb id or imdb.com link, a themoviedb.org
+    /// link, `tmdb:123` or `tvdb:123`.
     pub query: String,
     pub year: Option<i64>,
 }
@@ -360,36 +361,130 @@ async fn search(s: &AppState, tv: bool, id: i64, q: CandidateQuery) -> ApiResult
     }
     let c = client(s, subj.library_id).await?;
     let cfg = &s.jobs.identify;
+    if let Some(r) = identify::reference(query) {
+        return Ok(CandidateList {
+            items: by_reference(cfg, &c, tv, r).await?,
+        });
+    }
     let items: Vec<Candidate> = if tv {
         c.search_tv(query, q.year)
             .await
             .map_err(provider_error)?
             .into_iter()
-            .map(|r| Candidate {
-                poster_url: poster_url(cfg, r.poster_path.as_deref()),
-                tmdb_id: r.id,
-                year: tmdb::year(&r.first_air_date),
-                title: r.name,
-                overview: r.overview.filter(|o| !o.is_empty()),
-                score: None,
-            })
+            .map(|r| tv_candidate(cfg, r))
             .collect()
     } else {
         c.search_movie(query, q.year)
             .await
             .map_err(provider_error)?
             .into_iter()
-            .map(|r| Candidate {
-                poster_url: poster_url(cfg, r.poster_path.as_deref()),
-                tmdb_id: r.id,
-                year: tmdb::year(&r.release_date),
-                title: r.title,
-                overview: r.overview.filter(|o| !o.is_empty()),
-                score: None,
-            })
+            .map(|r| movie_candidate(cfg, r))
             .collect()
     };
     Ok(CandidateList { items })
+}
+
+fn tv_candidate(cfg: &identify::Config, r: tmdb::TvResult) -> Candidate {
+    Candidate {
+        poster_url: poster_url(cfg, r.poster_path.as_deref()),
+        tmdb_id: r.id,
+        year: tmdb::year(&r.first_air_date),
+        title: r.name,
+        overview: r.overview.filter(|o| !o.is_empty()),
+        score: None,
+    }
+}
+
+fn movie_candidate(cfg: &identify::Config, r: tmdb::MovieResult) -> Candidate {
+    Candidate {
+        poster_url: poster_url(cfg, r.poster_path.as_deref()),
+        tmdb_id: r.id,
+        year: tmdb::year(&r.release_date),
+        title: r.title,
+        overview: r.overview.filter(|o| !o.is_empty()),
+        score: None,
+    }
+}
+
+/// The show or movie an id or link names (none if TMDB doesn't know it).
+async fn by_reference(
+    cfg: &identify::Config,
+    c: &tmdb::Client,
+    tv: bool,
+    r: identify::Reference,
+) -> ApiResult<Vec<Candidate>> {
+    use identify::Reference;
+    let wrong_kind = || {
+        ApiError::new(
+            ErrorCode::Unprocessable,
+            if tv {
+                "That link is to a movie on TMDB; this is a series."
+            } else {
+                "That link is to a series on TMDB; this is a movie."
+            },
+        )
+    };
+    let found = match r {
+        Reference::Imdb(id) | Reference::Tvdb(id) => {
+            let source = if id.starts_with("tt") {
+                "imdb_id"
+            } else {
+                "tvdb_id"
+            };
+            let f = c.find(&id, source).await.map_err(provider_error)?;
+            if tv {
+                if f.tv_results.is_empty() && !f.movie_results.is_empty() {
+                    return Err(wrong_kind());
+                }
+                f.tv_results
+                    .into_iter()
+                    .map(|r| tv_candidate(cfg, r))
+                    .collect()
+            } else {
+                if f.movie_results.is_empty() && !f.tv_results.is_empty() {
+                    return Err(wrong_kind());
+                }
+                f.movie_results
+                    .into_iter()
+                    .map(|r| movie_candidate(cfg, r))
+                    .collect()
+            }
+        }
+        Reference::Tmdb { tv: Some(t), .. } if t != tv => return Err(wrong_kind()),
+        Reference::Tmdb { id, .. } if tv => match c.tv(id).await {
+            Ok(d) => vec![tv_candidate(
+                cfg,
+                tmdb::TvResult {
+                    id: d.id,
+                    name: d.name,
+                    original_name: d.original_name,
+                    first_air_date: d.first_air_date,
+                    overview: d.overview,
+                    poster_path: d.poster_path,
+                    popularity: 0.0,
+                },
+            )],
+            Err(tmdb::Error::NotFound) => vec![],
+            Err(e) => return Err(provider_error(e)),
+        },
+        Reference::Tmdb { id, .. } => match c.movie(id).await {
+            Ok(d) => vec![movie_candidate(
+                cfg,
+                tmdb::MovieResult {
+                    id: d.id,
+                    title: d.title,
+                    original_title: d.original_title,
+                    release_date: d.release_date,
+                    overview: d.overview,
+                    poster_path: d.poster_path,
+                    popularity: 0.0,
+                },
+            )],
+            Err(tmdb::Error::NotFound) => vec![],
+            Err(e) => return Err(provider_error(e)),
+        },
+    };
+    Ok(found)
 }
 
 macro_rules! subject_endpoints {

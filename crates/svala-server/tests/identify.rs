@@ -131,6 +131,9 @@ async fn api(
             page(vec![summary(&localized_500(&q))])
         }
         "search/movie" => page(vec![]),
+        "find/tt0000100" if q.get("external_source").map(String::as_str) == Some("imdb_id") => {
+            json!({"movie_results": [], "tv_results": [summary(&tv_100())]})
+        }
         "find/111111" if q.get("external_source").map(String::as_str) == Some("tvdb_id") => {
             json!({"movie_results": [], "tv_results": [summary(&tv_100())]})
         }
@@ -632,4 +635,74 @@ async fn libraries_can_have_their_own_language() {
         .find(|m| m["id"] == film["id"])
         .unwrap();
     assert_eq!(film["title"], "A Film");
+}
+
+#[tokio::test]
+async fn tricky_ones_can_be_found_by_link() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    let (_fake, cfg, _art) = fake_tmdb().await;
+    let app = app_with(&env, false, cfg).await;
+    json_call(
+        &app,
+        "PATCH",
+        "/api/v1/system/settings",
+        Some(json!({"tmdb_token": TOKEN})),
+    )
+    .await;
+    identify_jobs(&app).await;
+    let show = &json_call(&app, "GET", "/api/v1/series", None).await["items"][0];
+    let film = &json_call(&app, "GET", "/api/v1/movies", None).await["items"][0];
+    let search = |base: &str, id: &Value, q: &str| {
+        format!(
+            "/api/v1/{base}/{id}/match/candidates?query={}",
+            q.replace(':', "%3A")
+                .replace('/', "%2F")
+                .replace('?', "%3F")
+        )
+    };
+
+    // An IMDb page, a TMDB page, or a prefixed id.
+    for q in [
+        "https://www.imdb.com/title/tt0000100/",
+        "https://www.themoviedb.org/tv/100-test-show",
+        "tmdb:100",
+    ] {
+        let r = json_call(&app, "GET", &search("series", &show["id"], q), None).await;
+        assert_eq!(r["items"][0]["tmdb_id"], 100, "{q}");
+        assert_eq!(r["items"][0]["title"], "Test Show");
+    }
+    let r = json_call(
+        &app,
+        "GET",
+        &search("movies", &film["id"], "themoviedb.org/movie/301"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (
+            r["items"][0]["tmdb_id"].as_i64(),
+            r["items"][0]["year"].as_i64()
+        ),
+        (Some(301), Some(1975))
+    );
+    // A series' link for a movie is refused, unknown ids find nothing.
+    let (status, _) = call(
+        &app,
+        "GET",
+        &search("movies", &film["id"], "themoviedb.org/tv/100"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let r = json_call(
+        &app,
+        "GET",
+        &search("movies", &film["id"], "tmdb:999"),
+        None,
+    )
+    .await;
+    assert_eq!(r["items"], json!([]));
 }

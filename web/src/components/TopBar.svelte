@@ -3,14 +3,19 @@
   import { route, navigate } from '../lib/router.svelte';
   import { isAdmin, session, signOut } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
+  import { libraries, loadLibraries } from '../lib/libraries.svelte';
 
   let menuOpen = $state(false);
+  // Reload when the profile changes: each user sees their own libraries.
+  $effect(() => {
+    if (session.me?.user.id) loadLibraries();
+  });
   const links = $derived([
-    { href: '/', label: 'TV', active: route.path === '/' || route.path.startsWith('/series') },
-    { href: '/movies', label: 'Movies', active: route.path === '/movies' },
+    { href: '/', label: 'Home', active: route.path === '/' },
+    ...libraries.list.map((l) => ({ href: `/library/${l.id}`, label: l.name, active: route.path === `/library/${l.id}` })),
     ...(isAdmin() ? [{ href: '/admin', label: 'Admin', active: route.path.startsWith('/admin') }] : []),
   ]);
-  const showFilter = $derived(route.path === '/' || route.path === '/movies');
+  const showFilter = $derived(route.path.startsWith('/library/'));
 
   async function switchProfile() {
     menuOpen = false;

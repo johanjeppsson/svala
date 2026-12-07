@@ -6,7 +6,7 @@
   import Picker from './routes/Picker.svelte';
   import Home from './routes/Home.svelte';
   import Devices from './routes/Devices.svelte';
-  import Movies from './routes/Movies.svelte';
+  import Library from './routes/Library.svelte';
   import Series from './routes/Series.svelte';
   import Player from './routes/Player.svelte';
   import Admin from './routes/admin/Admin.svelte';
@@ -19,6 +19,7 @@
   boot().catch((e) => (bootError = errorMessage(e)));
 
   const series = $derived(match('/series/:id'));
+  const library = $derived(match('/library/:id'));
   const play = $derived(match('/play/:id'));
 </script>
 
@@ -35,8 +36,8 @@
   <main>
     {#if route.path === '/'}
       <Home />
-    {:else if route.path === '/movies'}
-      <Movies />
+    {:else if library}
+      {#key library.id}<Library id={Number(library.id)} />{/key}
     {:else if route.path === '/devices'}
       <Devices />
     {:else if series}

@@ -24,7 +24,7 @@ async fn scan_reads_nfo_sidecars_and_streams() {
         offset: 0,
         limit: 100,
     };
-    let (shows, _) = db::list_series(&env.pool, &all, db::Access::ALL)
+    let (shows, _) = db::list_series(&env.pool, &all, None, db::Access::ALL)
         .await
         .unwrap();
     assert_eq!(shows.len(), 1);

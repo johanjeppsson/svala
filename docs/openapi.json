@@ -973,7 +973,7 @@
         "tags": [
           "library"
         ],
-        "summary": "Change a library's name or metadata language.",
+        "summary": "Change a library's name, kind or metadata language.",
         "operationId": "updateLibrary",
         "parameters": [
           {
@@ -2058,6 +2058,16 @@
         "operationId": "listMovies",
         "parameters": [
           {
+            "name": "library_id",
+            "in": "query",
+            "description": "Only those in this library.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "description": "Case-insensitive substring filter on the title.",
@@ -2385,7 +2395,7 @@
           {
             "name": "query",
             "in": "query",
-            "description": "Title to search for.",
+            "description": "Title to search for, or an id or link: an IMDb id or imdb.com link, a themoviedb.org\nlink, `tmdb:123` or `tvdb:123`.",
             "required": true,
             "schema": {
               "type": "string"
@@ -2589,6 +2599,16 @@
         "summary": "List series.",
         "operationId": "listSeries",
         "parameters": [
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "Only those in this library.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
           {
             "name": "q",
             "in": "query",
@@ -3075,7 +3095,7 @@
           {
             "name": "query",
             "in": "query",
-            "description": "Title to search for.",
+            "description": "Title to search for, or an id or link: an IMDb id or imdb.com link, a themoviedb.org\nlink, `tmdb:123` or `tvdb:123`.",
             "required": true,
             "schema": {
               "type": "string"
@@ -7362,8 +7382,19 @@
       },
       "UpdateLibraryRequest": {
         "type": "object",
-        "description": "Library changes. The folder and kind can't change: add a new library instead.",
+        "description": "Library changes. The folder can't change: add a new library instead.",
         "properties": {
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryKind",
+                "description": "A change rescans the library (without re-analysing files) to sort its videos into\nseries and movies again; videos that change kind are identified again."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "metadata_language": {
             "type": [
               "string",

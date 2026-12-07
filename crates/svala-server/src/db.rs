@@ -355,16 +355,53 @@ pub async fn refresh_display(pool: &SqlitePool, use_nfo: bool) -> Result<()> {
 }
 
 /// Updates the name sources of an existing file (when names are re-derived without probing).
+/// SET clauses for an item update that may change its kind (movie ↔ episode, after a library's
+/// kind changed): a different kind drops the old match and metadata. `{new}` is the new kind.
+macro_rules! reset_on_kind_change {
+    ($new:literal) => {
+        concat!(
+            "match_status = CASE WHEN kind = ",
+            $new,
+            " THEN match_status ELSE 'pending' END,
+             match_source = CASE WHEN kind = ",
+            $new,
+            " THEN match_source END,
+             tmdb_id = CASE WHEN kind = ",
+            $new,
+            " THEN tmdb_id END,
+             match_score = CASE WHEN kind = ",
+            $new,
+            " THEN match_score END,
+             match_candidates = CASE WHEN kind = ",
+            $new,
+            " THEN match_candidates ELSE '[]' END,
+             matched_at = CASE WHEN kind = ",
+            $new,
+            " THEN matched_at END,
+             meta = CASE WHEN kind = ",
+            $new,
+            " THEN meta END,
+             meta_updated_at = CASE WHEN kind = ",
+            $new,
+            " THEN meta_updated_at END"
+        )
+    };
+}
+
 pub async fn update_item_sources(
     pool: &SqlitePool,
     path: &str,
+    kind: &str,
     show_id: Option<i64>,
     src: &Sources,
 ) -> Result<()> {
-    sqlx::query(
-        "UPDATE items SET show_id = ?, file_title = ?, file_year = ?, file_ids = ?, file_season = ?,
-         file_episode = ?, nfo = ? WHERE path = ?",
-    )
+    sqlx::query(concat!(
+        "UPDATE items SET ",
+        reset_on_kind_change!("?1"),
+        ", kind = ?1, show_id = ?2, file_title = ?3, file_year = ?4, file_ids = ?5, file_season = ?6,
+         file_episode = ?7, nfo = ?8 WHERE path = ?9"
+    ))
+    .bind(kind)
     .bind(show_id)
     .bind(&src.file_title)
     .bind(src.file_year)
@@ -409,16 +446,18 @@ pub struct NewItem<'a> {
 }
 
 pub async fn upsert_item(pool: &SqlitePool, it: &NewItem<'_>) -> Result<()> {
-    sqlx::query(
+    sqlx::query(concat!(
         "INSERT INTO items (kind, show_id, title, file_title, file_year, file_ids, file_season, file_episode, nfo,
            path, size, mtime, media, sidecars, probe_error)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(path) DO UPDATE SET kind=excluded.kind, show_id=excluded.show_id,
+         ON CONFLICT(path) DO UPDATE SET ",
+        reset_on_kind_change!("excluded.kind"),
+        ", kind=excluded.kind, show_id=excluded.show_id,
            file_title=excluded.file_title, file_year=excluded.file_year, file_ids=excluded.file_ids,
            file_season=excluded.file_season, file_episode=excluded.file_episode, nfo=excluded.nfo,
            size=excluded.size, mtime=excluded.mtime, media=excluded.media, sidecars=excluded.sidecars,
-           probe_error=excluded.probe_error",
-    )
+           probe_error=excluded.probe_error"
+    ))
     .bind(it.kind)
     .bind(it.show_id)
     .bind(&it.sources.file_title)
@@ -507,6 +546,7 @@ fn like(q: &Option<String>) -> Option<String> {
 pub async fn list_series(
     pool: &SqlitePool,
     p: &ListParams,
+    library_id: Option<i64>,
     a: Access,
 ) -> Result<(Vec<ShowRow>, i64)> {
     let pat = like(&p.q);
@@ -514,13 +554,15 @@ pub async fn list_series(
         "SELECT s.id, s.title, s.year, s.plot, s.ids, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = s.id AND images.season IS NULL) AS images, COUNT(i.id) AS episodes,
          SUM(EXISTS(SELECT 1 FROM user_item_state u WHERE u.item_id = i.id AND u.user_id = ? AND u.played)) AS played_episodes
          FROM shows s JOIN items i ON i.show_id = s.id
-         WHERE (? IS NULL OR s.title LIKE ? ESCAPE '\\')",
+         WHERE (? IS NULL OR s.title LIKE ? ESCAPE '\\') AND (? IS NULL OR s.library_id = ?)",
         visible!("s."),
         " GROUP BY s.id ORDER BY s.title COLLATE NOCASE LIMIT ? OFFSET ?"
     ))
     .bind(a.user_id)
     .bind(&pat)
     .bind(&pat)
+    .bind(library_id)
+    .bind(library_id)
     .bind(a.all)
     .bind(a.user_id)
     .bind(p.limit)
@@ -529,11 +571,13 @@ pub async fn list_series(
     .await?;
     let total: i64 = sqlx::query_scalar(concat!(
         "SELECT COUNT(*) FROM shows s WHERE EXISTS (SELECT 1 FROM items i WHERE i.show_id = s.id)
-         AND (? IS NULL OR s.title LIKE ? ESCAPE '\\')",
+         AND (? IS NULL OR s.title LIKE ? ESCAPE '\\') AND (? IS NULL OR s.library_id = ?)",
         visible!("s.")
     ))
     .bind(&pat)
     .bind(&pat)
+    .bind(library_id)
+    .bind(library_id)
     .bind(a.all)
     .bind(a.user_id)
     .fetch_one(pool)
@@ -597,18 +641,22 @@ pub async fn list_episodes(
 pub async fn list_movies(
     pool: &SqlitePool,
     p: &ListParams,
+    library_id: Option<i64>,
     a: Access,
 ) -> Result<(Vec<ItemRow>, i64)> {
     let pat = like(&p.q);
     let rows = sqlx::query_as(concat!(
         "SELECT ",
         item_cols!(),
-        " FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')",
+        " FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')
+          AND (? IS NULL OR library_id = ?)",
         visible!(""),
         " ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"
     ))
     .bind(&pat)
     .bind(&pat)
+    .bind(library_id)
+    .bind(library_id)
     .bind(a.all)
     .bind(a.user_id)
     .bind(p.limit)
@@ -616,11 +664,14 @@ pub async fn list_movies(
     .fetch_all(pool)
     .await?;
     let total: i64 = sqlx::query_scalar(concat!(
-        "SELECT COUNT(*) FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')",
+        "SELECT COUNT(*) FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')
+         AND (? IS NULL OR library_id = ?)",
         visible!("")
     ))
     .bind(&pat)
     .bind(&pat)
+    .bind(library_id)
+    .bind(library_id)
     .bind(a.all)
     .bind(a.user_id)
     .fetch_one(pool)
@@ -756,6 +807,16 @@ pub async fn create_library(pool: &SqlitePool, name: &str, kind: &str, path: &st
 pub async fn set_library_language(pool: &SqlitePool, id: i64, lang: Option<&str>) -> Result<()> {
     sqlx::query("UPDATE libraries SET metadata_language = ? WHERE id = ?")
         .bind(lang)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_library_kind(pool: &SqlitePool, id: i64, kind: &str) -> Result<()> {
+    // The next scan re-derives every file (episode or movie) without probing.
+    sqlx::query("UPDATE libraries SET kind = ?, names_version = 0 WHERE id = ?")
+        .bind(kind)
         .bind(id)
         .execute(pool)
         .await?;
