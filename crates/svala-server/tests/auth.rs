@@ -387,3 +387,83 @@ async fn browsers_can_use_the_session_cookie() {
     let resp = admin.router.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 }
+
+fn unix(rfc3339: &Value) -> i64 {
+    time::OffsetDateTime::parse(
+        rfc3339.as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap()
+    .unix_timestamp()
+}
+
+#[tokio::test]
+async fn admin_unlock_slides_while_used_and_can_be_remembered() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    let admin = app(&env, false).await;
+    let admin_id = json_call(&admin, "GET", "/api/v1/me", None).await["user"]["id"]
+        .as_i64()
+        .unwrap();
+    let now = svala_server::accounts::now();
+
+    // A normal unlock is a 15-minute idle timeout, extended by using admin actions.
+    let (_, session) = sign_in(&admin, admin_id, Value::Null).await;
+    let tv = admin.as_token(session["token"].as_str());
+    let me = json_call(
+        &tv,
+        "POST",
+        "/api/v1/auth/sessions/current/elevate",
+        Some(json!({ "password": ADMIN_PASSWORD })),
+    )
+    .await;
+    assert_eq!(me["unlock_remembered"], false);
+    assert!((unix(&me["elevated_until"]) - (now + 15 * 60)).abs() < 10);
+    sqlx::query("UPDATE sessions SET elevated_until = ? WHERE elevated_until IS NOT NULL")
+        .bind(now + 120)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    json_call(&tv, "GET", "/api/v1/users", None).await;
+    let me = json_call(&tv, "GET", "/api/v1/me", None).await;
+    assert!(
+        unix(&me["elevated_until"]) > now + 14 * 60,
+        "used → extended: {me}"
+    );
+
+    // "Remember on this device" keeps it unlocked for 30 days, via elevate or password sign-in.
+    let me = json_call(
+        &tv,
+        "POST",
+        "/api/v1/auth/sessions/current/elevate",
+        Some(json!({ "password": ADMIN_PASSWORD, "remember_unlock": true })),
+    )
+    .await;
+    assert_eq!(me["unlock_remembered"], true);
+    assert!(unix(&me["elevated_until"]) > now + 29 * 24 * 3600);
+    json_call(&tv, "GET", "/api/v1/users", None).await;
+    assert_eq!(
+        json_call(&tv, "GET", "/api/v1/me", None).await["unlock_remembered"],
+        true,
+        "not shortened by use"
+    );
+
+    let anon = admin.as_token(None);
+    let body = json!({ "user_id": admin_id, "secret": { "kind": "password", "value": ADMIN_PASSWORD }, "remember_unlock": true });
+    let (status, session) = call(&anon, "POST", "/api/v1/auth/sessions", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let session: Value = serde_json::from_slice(&session).unwrap();
+    assert!(unix(&session["elevated_until"]) > now + 29 * 24 * 3600);
+
+    // Remembering needs the password: not available for profile-lock sign-ins.
+    let (status, _) = call(
+        &anon,
+        "POST",
+        "/api/v1/auth/sessions",
+        Some(json!({ "user_id": admin_id, "remember_unlock": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

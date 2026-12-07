@@ -76,7 +76,7 @@ impl FromRequestParts<AppState> for AdminUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, s: &AppState) -> Result<Self, ApiError> {
-        let me = CurrentUser::from_request_parts(parts, s).await?;
+        let mut me = CurrentUser::from_request_parts(parts, s).await?;
         if !me.user.is_admin() {
             return Err(ApiError::new(
                 ErrorCode::Forbidden,
@@ -89,6 +89,7 @@ impl FromRequestParts<AppState> for AdminUser {
                 "Enter your password to unlock admin actions.",
             ));
         }
+        accounts::touch_elevation(&s.pool, &mut me.session).await?;
         Ok(AdminUser(me))
     }
 }
@@ -188,6 +189,10 @@ pub struct SignInRequest {
     pub secret: Option<Secret>,
     /// Shown in session lists, e.g. "Living room TV".
     pub device_name: Option<String>,
+    /// Only with a password: keep admin actions unlocked on this device for 30 days (or until
+    /// sign-out) instead of until 15 minutes of not using them. Default false.
+    #[serde(default)]
+    pub remember_unlock: bool,
 }
 
 /// Create the first admin on a fresh server.
@@ -206,6 +211,10 @@ pub struct SetupRequest {
 #[serde(deny_unknown_fields)]
 pub struct ElevateRequest {
     pub password: String,
+    /// Keep admin actions unlocked on this device for 30 days (or until sign-out) instead of
+    /// until 15 minutes of not using them. Default false: shared devices like TVs shouldn't.
+    #[serde(default)]
+    pub remember_unlock: bool,
 }
 
 pub fn rfc3339(unix: i64) -> String {
@@ -335,8 +344,18 @@ pub async fn sign_in(
         return Err(invalid());
     }
     s.login_guard.succeeded(user.id);
+    let unlock = match (elevated, req.remember_unlock) {
+        (false, true) => {
+            return Err(ApiError::bad_request(
+                "remember_unlock needs a password sign-in.",
+            ));
+        }
+        (false, false) => accounts::Unlock::No,
+        (true, false) => accounts::Unlock::Idle,
+        (true, true) => accounts::Unlock::Remembered,
+    };
     let (token, session) =
-        accounts::create_session(&s.pool, user.id, req.device_name.as_deref(), elevated).await?;
+        accounts::create_session(&s.pool, user.id, req.device_name.as_deref(), unlock).await?;
     tracing::info!(user = user.id, elevated, "signed in");
     session_response(&s, token, &session, &user).await
 }
@@ -402,10 +421,16 @@ pub async fn elevate(
         ));
     }
     s.login_guard.succeeded(me.user.id);
-    let until = accounts::elevate_session(&s.pool, me.session.id).await?;
+    let unlock = if req.remember_unlock {
+        accounts::Unlock::Remembered
+    } else {
+        accounts::Unlock::Idle
+    };
+    let until = accounts::elevate_session(&s.pool, me.session.id, unlock).await?;
     Ok(Json(Me {
         user: user_response(&s.pool, &me.user).await?,
-        elevated_until: Some(rfc3339(until)),
+        elevated_until: until.map(rfc3339),
+        unlock_remembered: req.remember_unlock,
     }))
 }
 
@@ -413,8 +438,11 @@ pub async fn elevate(
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Me {
     pub user: User,
-    /// Admin actions are unlocked until this RFC 3339 timestamp (null if not unlocked).
+    /// Admin actions are unlocked until this RFC 3339 timestamp (null if not unlocked). Unless
+    /// remembered, this moves forward while admin actions are used (15-minute idle timeout).
     pub elevated_until: Option<String>,
+    /// Admin actions were unlocked with "remember on this device".
+    pub unlock_remembered: bool,
 }
 
 /// Who am I?
@@ -433,6 +461,8 @@ pub async fn get_me(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Jso
             .session
             .is_elevated()
             .then(|| rfc3339(me.session.elevated_until.unwrap_or(0))),
+        unlock_remembered: me.session.is_elevated()
+            && me.session.elevated_until.unwrap_or(0) > accounts::now() + accounts::ELEVATION_SECS,
     }))
 }
 
@@ -479,8 +509,13 @@ pub async fn setup(
     let user = accounts::user(&s.pool, id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("user vanished"))?;
-    let (token, session) =
-        accounts::create_session(&s.pool, id, req.device_name.as_deref(), true).await?;
+    let (token, session) = accounts::create_session(
+        &s.pool,
+        id,
+        req.device_name.as_deref(),
+        accounts::Unlock::Idle,
+    )
+    .await?;
     tracing::info!(user = id, "first admin created");
     session_response(&s, token, &session, &user).await
 }

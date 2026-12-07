@@ -16,6 +16,28 @@ use crate::db::Access;
 pub const SESSION_TTL_SECS: i64 = 90 * 24 * 3600;
 /// Admin actions stay unlocked this long after entering the password.
 pub const ELEVATION_SECS: i64 = 15 * 60;
+/// How long admin actions stay unlocked when the user asks to remember it on a device.
+pub const REMEMBERED_ELEVATION_SECS: i64 = 30 * 24 * 3600;
+
+/// Whether (and for how long) a session's admin actions are unlocked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unlock {
+    No,
+    /// 15 minutes, extended while admin actions are being used.
+    Idle,
+    /// 30 days on this session (device), or until sign-out.
+    Remembered,
+}
+
+impl Unlock {
+    fn until(self, t: i64) -> Option<i64> {
+        match self {
+            Unlock::No => None,
+            Unlock::Idle => Some(t + ELEVATION_SECS),
+            Unlock::Remembered => Some(t + REMEMBERED_ELEVATION_SECS),
+        }
+    }
+}
 /// Consecutive wrong attempts before a profile is temporarily locked.
 pub const MAX_FAILED_ATTEMPTS: u32 = 5;
 pub const LOCKOUT_SECS: i64 = 60;
@@ -285,7 +307,7 @@ pub async fn create_session(
     pool: &SqlitePool,
     user_id: i64,
     device_name: Option<&str>,
-    elevated: bool,
+    unlock: Unlock,
 ) -> Result<(String, SessionRow)> {
     let token = new_token();
     let t = now();
@@ -300,7 +322,7 @@ pub async fn create_session(
     .bind(t)
     .bind(t)
     .bind(t + SESSION_TTL_SECS)
-    .bind(elevated.then_some(t + ELEVATION_SECS))
+    .bind(unlock.until(t))
     .fetch_one(pool)
     .await?;
     Ok((token, row))
@@ -340,14 +362,36 @@ pub async fn session_by_token(
     Ok(Some((session, user)))
 }
 
-pub async fn elevate_session(pool: &SqlitePool, session_id: i64) -> Result<i64> {
-    let until = now() + ELEVATION_SECS;
+pub async fn elevate_session(
+    pool: &SqlitePool,
+    session_id: i64,
+    unlock: Unlock,
+) -> Result<Option<i64>> {
+    let until = unlock.until(now());
     sqlx::query("UPDATE sessions SET elevated_until = ? WHERE id = ?")
         .bind(until)
         .bind(session_id)
         .execute(pool)
         .await?;
     Ok(until)
+}
+
+/// Sliding idle timeout: using admin actions keeps them unlocked for another 15 minutes. Longer
+/// (remembered) unlocks are left alone. Writes at most once a minute.
+pub async fn touch_elevation(pool: &SqlitePool, session: &mut SessionRow) -> Result<()> {
+    let t = now();
+    if let Some(until) = session.elevated_until
+        && until > t
+        && until < t + ELEVATION_SECS - 60
+    {
+        session.elevated_until = Some(t + ELEVATION_SECS);
+        sqlx::query("UPDATE sessions SET elevated_until = ? WHERE id = ?")
+            .bind(session.elevated_until)
+            .bind(session.id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
 }
 
 pub async fn delete_session(pool: &SqlitePool, session_id: i64) -> Result<()> {
