@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::AppState;
+use super::auth::AdminUser;
 use super::error::{ApiError, ApiResult, Problem};
 use crate::plan::{self, Mode};
 use crate::{db, report, subs};
@@ -20,16 +21,19 @@ pub struct ServerInfo {
     /// Major API version served under `/api/<api_version>`.
     #[schema(example = "v1")]
     pub api_version: String,
+    /// True on a fresh server: create the first admin with `POST /setup`.
+    pub setup_required: bool,
 }
 
 /// Basic server information. Useful for clients to check they're talking to a Svala server.
 #[utoipa::path(get, path = "/api/v1/system/info", operation_id = "getServerInfo", tag = "system", responses((status = 200, body = ServerInfo)))]
-pub async fn info() -> Json<ServerInfo> {
-    Json(ServerInfo {
+pub async fn info(State(s): State<AppState>) -> ApiResult<Json<ServerInfo>> {
+    Ok(Json(ServerInfo {
         name: "Svala".into(),
         version: env!("CARGO_PKG_VERSION").into(),
         api_version: "v1".into(),
-    })
+        setup_required: crate::accounts::user_count(&s.pool).await? == 0,
+    }))
 }
 
 /// Server settings. All fields are present in responses.
@@ -47,8 +51,16 @@ pub struct SettingsPatch {
 }
 
 /// Get server settings.
-#[utoipa::path(get, path = "/api/v1/system/settings", operation_id = "getSettings", tag = "system", responses((status = 200, body = Settings)))]
-pub async fn get_settings(State(s): State<AppState>) -> Json<Settings> {
+#[utoipa::path(
+    get, path = "/api/v1/system/settings", operation_id = "getSettings", tag = "system",
+    security(("bearer" = []), ("cookie" = [])),
+    responses(
+        (status = 200, body = Settings),
+        (status = 401, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not an admin, or admin actions not unlocked (`elevation_required`)", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn get_settings(State(s): State<AppState>, _admin: AdminUser) -> Json<Settings> {
     Json(Settings {
         background_subtitle_extraction: s.subs.background_enabled(),
     })
@@ -57,14 +69,18 @@ pub async fn get_settings(State(s): State<AppState>) -> Json<Settings> {
 /// Change server settings. Changes apply immediately and persist across restarts.
 #[utoipa::path(
     patch, path = "/api/v1/system/settings", operation_id = "updateSettings", tag = "system",
+    security(("bearer" = []), ("cookie" = [])),
     request_body = SettingsPatch,
     responses(
         (status = 200, body = Settings),
         (status = 400, body = Problem, content_type = "application/problem+json"),
+        (status = 401, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not an admin, or admin actions not unlocked (`elevation_required`)", body = Problem, content_type = "application/problem+json"),
     )
 )]
 pub async fn patch_settings(
     State(s): State<AppState>,
+    admin: AdminUser,
     Json(patch): Json<SettingsPatch>,
 ) -> ApiResult<Json<Settings>> {
     if let Some(on) = patch.background_subtitle_extraction {
@@ -72,7 +88,7 @@ pub async fn patch_settings(
         s.subs.set_background_enabled(on);
         tracing::info!(on, "background subtitle extraction switched");
     }
-    Ok(get_settings(State(s)).await)
+    Ok(get_settings(State(s), admin).await)
 }
 
 /// Progress of background subtitle extraction.
@@ -109,8 +125,16 @@ pub struct Jobs {
 }
 
 /// What the server is doing: background jobs and active streams.
-#[utoipa::path(get, path = "/api/v1/system/jobs", operation_id = "getJobs", tag = "system", responses((status = 200, body = Jobs)))]
-pub async fn jobs(State(s): State<AppState>) -> Json<Jobs> {
+#[utoipa::path(
+    get, path = "/api/v1/system/jobs", operation_id = "getJobs", tag = "system",
+    security(("bearer" = []), ("cookie" = [])),
+    responses(
+        (status = 200, body = Jobs),
+        (status = 401, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not an admin, or admin actions not unlocked (`elevation_required`)", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn jobs(State(s): State<AppState>, _admin: AdminUser) -> Json<Jobs> {
     let p = s.subs.progress.lock().unwrap().clone();
     let l = &s.limits;
     Json(Jobs {
@@ -170,14 +194,18 @@ pub struct PlaybackReport {
 /// Dry run: how would a client profile play the whole library, and why?
 #[utoipa::path(
     get, path = "/api/v1/system/reports/playback", operation_id = "getPlaybackReport", tag = "system",
+    security(("bearer" = []), ("cookie" = [])),
     params(ReportQuery),
     responses(
         (status = 200, body = PlaybackReport),
         (status = 400, body = Problem, content_type = "application/problem+json"),
+        (status = 401, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not an admin, or admin actions not unlocked (`elevation_required`)", body = Problem, content_type = "application/problem+json"),
     )
 )]
 pub async fn playback_report(
     State(s): State<AppState>,
+    _admin: AdminUser,
     Query(q): Query<ReportQuery>,
 ) -> ApiResult<Json<PlaybackReport>> {
     let caps = plan::builtin_profile(&q.profile).ok_or_else(|| {

@@ -76,8 +76,11 @@ Clients branch on `code`, never on `detail` (which is for humans and may change)
 | 401 | `unauthorized` | Missing or invalid credentials |
 | 403 | `forbidden` | Authenticated but not allowed |
 | 404 | `not_found` | Resource doesn't exist (or isn't visible to the caller) |
+| 401 | `invalid_credentials` | Wrong PIN, pattern or password at sign-in or elevation |
+| 403 | `elevation_required` | Admin action without unlocking first; call `POST /auth/sessions/current/elevate` and retry |
 | 409 | `conflict` | State conflict (e.g. duplicate name) |
 | 422 | `unprocessable` | Request is valid but can't be fulfilled (e.g. file couldn't be probed) |
+| 429 | `too_many_attempts` | Too many wrong sign-in attempts for a profile; wait and retry |
 | 503 | `busy` | A capacity limit was hit (e.g. too many transcodes); retry later |
 | 500 | `internal` | Bug or unexpected failure |
 
@@ -89,5 +92,20 @@ they come from the playback plan.
 
 ## Authentication
 
-Not yet implemented. It will use bearer session tokens (`Authorization: Bearer ...`), with an
-HTTP-only cookie as an alternative for the web UI.
+See [design/users.md](design/users.md) for the model. In short:
+
+- A fresh server reports `setup_required: true` from `GET /system/info`; `POST /setup` creates the
+  first admin and returns a session.
+- Clients show a profile picker from `GET /auth/profiles` (public) and sign in with
+  `POST /auth/sessions`, passing the secret the profile's `lock` asks for (`pin`, `pattern`, or none).
+  Admins can sign in with `{"kind": "password"}` instead.
+- The response contains a session `token`. Send it as `Authorization: Bearer <token>`. Browsers also
+  get it as the HTTP-only `svala_session` cookie, so the web UI (and `<video>`/`<track>` URLs) work
+  without handling the token.
+- Sessions last 90 days and are extended while in use. `DELETE /auth/sessions/current` signs out.
+- Admin endpoints (`/users`, `/system/*` except `info`) also need the session to be *elevated*:
+  `POST /auth/sessions/current/elevate` with the admin password unlocks them for 15 minutes.
+  Otherwise they answer 403 `elevation_required`, so clients can prompt and retry.
+- Everything except `/system/info`, `/openapi.json`, `/setup`, `/auth/profiles` and
+  `POST /auth/sessions` requires a session. The OpenAPI spec marks this per operation, and CI checks it.
+- Items in libraries a user can't access answer 404, exactly like items that don't exist.

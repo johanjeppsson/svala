@@ -150,3 +150,40 @@ fn list_endpoints_return_envelopes() {
         );
     }
 }
+
+/// Operations that work without signing in. Everything else must declare security.
+const PUBLIC_OPERATIONS: &[&str] = &[
+    "getServerInfo",
+    "getOpenApi",
+    "setup",
+    "listProfiles",
+    "signIn",
+];
+
+#[test]
+fn every_non_public_operation_requires_auth() {
+    let spec = spec();
+    let schemes = spec["components"]["securitySchemes"]
+        .as_object()
+        .expect("security schemes defined");
+    assert!(schemes.contains_key("bearer") && schemes.contains_key("cookie"));
+    for (method, path, op) in operations(&spec) {
+        let id = op["operationId"].as_str().unwrap();
+        let secured = op["security"].as_array().is_some_and(|s| !s.is_empty());
+        if PUBLIC_OPERATIONS.contains(&id) {
+            assert!(
+                !secured,
+                "{method} {path}: listed as public but declares security"
+            );
+            continue;
+        }
+        assert!(
+            secured,
+            "{method} {path} ({id}): must declare security, or be added to PUBLIC_OPERATIONS"
+        );
+        assert!(
+            op["responses"]["401"].is_object(),
+            "{method} {path}: authenticated operations must document 401"
+        );
+    }
+}

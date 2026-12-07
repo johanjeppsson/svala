@@ -7,14 +7,18 @@ repository.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+argon2 = "0.6.0"
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive"] }
 futures-util = "0.3.34"
+rand = "0.10.4"
 regex = "1.13.2"
 roxmltree = "0.21.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "macros"] }
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 tower = { version = "0.5.3", features = ["util"] }

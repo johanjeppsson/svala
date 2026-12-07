@@ -205,6 +205,16 @@ pub async fn scan(
 ) -> Result<Stats> {
     let root = root.canonicalize()?;
     let root_str = format!("{}/", root.display());
+    let library_name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| root.display().to_string());
+    let kind_str = match kind {
+        LibKind::Tv => "tv",
+        LibKind::Movies => "movies",
+    };
+    let library_id =
+        db::ensure_library(pool, &root.display().to_string(), kind_str, &library_name).await?;
     info!(root = %root.display(), ?kind, "walking");
     let walk_root = root.clone();
     let found = tokio::task::spawn_blocking(move || walk(&walk_root)).await?;
@@ -326,6 +336,7 @@ pub async fn scan(
         }
     }
     stats.removed = db::delete_missing(pool, &root_str, &seen).await?;
+    db::assign_library(pool, &root_str, library_id).await?;
     Ok(stats)
 }
 

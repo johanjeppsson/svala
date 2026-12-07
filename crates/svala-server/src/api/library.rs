@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use super::auth::CurrentUser;
 use super::error::{ApiError, ApiResult, Problem};
 use super::{AppState, ItemPage, SeriesPage};
 use crate::db;
@@ -150,18 +151,22 @@ impl From<&db::ItemRow> for Item {
 
 /// List series.
 #[utoipa::path(
-    get, path = "/api/v1/series", operation_id = "listSeries", tag = "library",
+    get, path = "/api/v1/series", operation_id = "listSeries", 
+    security(("bearer" = []), ("cookie" = [])),
+    tag = "library",
     params(ListQuery),
     responses(
+        (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, body = SeriesPage),
         (status = 400, body = Problem, content_type = "application/problem+json"),
     )
 )]
 pub async fn list_series(
     State(s): State<AppState>,
+    me: CurrentUser,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<SeriesPage>> {
-    let (rows, total) = db::list_series(&s.pool, &q.params()?).await?;
+    let (rows, total) = db::list_series(&s.pool, &q.params()?, me.access()).await?;
     Ok(Json(SeriesPage {
         items: rows.into_iter().map(Series::from).collect(),
         total,
@@ -170,15 +175,22 @@ pub async fn list_series(
 
 /// Get one series.
 #[utoipa::path(
-    get, path = "/api/v1/series/{id}", operation_id = "getSeries", tag = "library",
+    get, path = "/api/v1/series/{id}", operation_id = "getSeries", 
+    security(("bearer" = []), ("cookie" = [])),
+    tag = "library",
     params(("id" = i64, Path, description = "Series id")),
     responses(
+        (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, body = Series),
         (status = 404, body = Problem, content_type = "application/problem+json"),
     )
 )]
-pub async fn get_series(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Series>> {
-    let row = db::series(&s.pool, id)
+pub async fn get_series(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Series>> {
+    let row = db::series(&s.pool, id, me.access())
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Series {id} does not exist.")))?;
     Ok(Json(row.into()))
@@ -197,9 +209,12 @@ pub struct EpisodeQuery {
 
 /// List a series' episodes, ordered by season and episode number.
 #[utoipa::path(
-    get, path = "/api/v1/series/{id}/episodes", operation_id = "listEpisodes", tag = "library",
+    get, path = "/api/v1/series/{id}/episodes", operation_id = "listEpisodes", 
+    security(("bearer" = []), ("cookie" = [])),
+    tag = "library",
     params(("id" = i64, Path, description = "Series id"), EpisodeQuery),
     responses(
+        (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, body = ItemPage),
         (status = 400, body = Problem, content_type = "application/problem+json"),
         (status = 404, body = Problem, content_type = "application/problem+json"),
@@ -207,10 +222,11 @@ pub struct EpisodeQuery {
 )]
 pub async fn list_episodes(
     State(s): State<AppState>,
+    me: CurrentUser,
     Path(id): Path<i64>,
     Query(q): Query<EpisodeQuery>,
 ) -> ApiResult<Json<ItemPage>> {
-    db::series(&s.pool, id)
+    db::series(&s.pool, id, me.access())
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Series {id} does not exist.")))?;
     let p = ListQuery {
@@ -219,7 +235,7 @@ pub async fn list_episodes(
         limit: q.limit,
     }
     .params()?;
-    let (rows, total) = db::list_episodes(&s.pool, id, q.season, &p).await?;
+    let (rows, total) = db::list_episodes(&s.pool, id, q.season, &p, me.access()).await?;
     Ok(Json(ItemPage {
         items: rows.iter().map(Item::from).collect(),
         total,
@@ -228,18 +244,22 @@ pub async fn list_episodes(
 
 /// List movies.
 #[utoipa::path(
-    get, path = "/api/v1/movies", operation_id = "listMovies", tag = "library",
+    get, path = "/api/v1/movies", operation_id = "listMovies", 
+    security(("bearer" = []), ("cookie" = [])),
+    tag = "library",
     params(ListQuery),
     responses(
+        (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, body = ItemPage),
         (status = 400, body = Problem, content_type = "application/problem+json"),
     )
 )]
 pub async fn list_movies(
     State(s): State<AppState>,
+    me: CurrentUser,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<ItemPage>> {
-    let (rows, total) = db::list_movies(&s.pool, &q.params()?).await?;
+    let (rows, total) = db::list_movies(&s.pool, &q.params()?, me.access()).await?;
     Ok(Json(ItemPage {
         items: rows.iter().map(Item::from).collect(),
         total,
@@ -248,15 +268,22 @@ pub async fn list_movies(
 
 /// Get one item (movie or episode).
 #[utoipa::path(
-    get, path = "/api/v1/items/{id}", operation_id = "getItem", tag = "library",
+    get, path = "/api/v1/items/{id}", operation_id = "getItem", 
+    security(("bearer" = []), ("cookie" = [])),
+    tag = "library",
     params(("id" = i64, Path, description = "Item id")),
     responses(
+        (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 200, body = Item),
         (status = 404, body = Problem, content_type = "application/problem+json"),
     )
 )]
-pub async fn get_item(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Item>> {
-    let row = db::item(&s.pool, id)
+pub async fn get_item(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Item>> {
+    let row = db::item(&s.pool, id, me.access())
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Item {id} does not exist.")))?;
     Ok(Json(Item::from(&row)))

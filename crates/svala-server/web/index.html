@@ -43,6 +43,26 @@
   .setting .d { color:var(--dim); font-size:13px; margin-top:4px; }
   .status { color:var(--dim); font-size:13px; margin-top:10px; font-variant-numeric:tabular-nums; }
   .back { color:var(--accent); cursor:pointer; display:inline-block; margin-bottom:14px; }
+  .who { display:flex; align-items:center; gap:8px; color:var(--dim); cursor:pointer; font-size:13px; }
+  .av { width:34px; height:34px; border-radius:50%; display:grid; place-items:center; font-weight:700; color:#0f1115; flex:none; }
+  .who .av { width:28px; height:28px; font-size:13px; }
+  .picker { display:flex; flex-wrap:wrap; gap:28px; justify-content:center; margin-top:8vh; }
+  .profile { display:flex; flex-direction:column; align-items:center; gap:10px; cursor:pointer; background:none; border:2px solid transparent; border-radius:14px; padding:12px; color:var(--text); font:inherit; }
+  .profile:hover, .profile:focus { border-color:var(--accent); outline:none; }
+  .profile .av { width:110px; height:110px; font-size:44px; border-radius:18px; }
+  .profile .lk { color:var(--dim); font-size:12px; }
+  .center { max-width:420px; margin:8vh auto 0; text-align:center; }
+  .form { display:flex; flex-direction:column; gap:10px; text-align:left; }
+  .form input, .form select { background:var(--panel); border:1px solid var(--line); color:var(--text); padding:9px 12px; border-radius:8px; font:inherit; }
+  button.btn { background:var(--accent); color:#0f1115; border:0; border-radius:8px; padding:9px 16px; font:inherit; font-weight:600; cursor:pointer; }
+  button.btn.ghost { background:var(--panel); color:var(--text); border:1px solid var(--line); }
+  .link { color:var(--accent); cursor:pointer; font-size:13px; }
+  .err { color:var(--bad); font-size:13px; min-height:1.4em; }
+  .dots { display:flex; gap:8px; justify-content:center; margin:16px 0; min-height:30px; font-size:22px; }
+  .pad { display:grid; grid-template-columns:repeat(3,64px); gap:10px; justify-content:center; }
+  .pad button { height:64px; border-radius:12px; background:var(--panel); border:1px solid var(--line); color:var(--text); font-size:24px; cursor:pointer; }
+  .pad button:focus { border-color:var(--accent); outline:none; }
+  table.users { border-collapse:collapse; width:100%; max-width:760px; } table.users td { padding:8px 10px; border-bottom:1px solid var(--line); }
 </style>
 </head>
 <body>
@@ -50,6 +70,7 @@
   <h1>Svala</h1>
   <nav><a href="#/shows" id="nav-shows">TV</a><a href="#/movies" id="nav-movies">Movies</a><a href="#/settings" id="nav-settings">Settings</a></nav>
   <input id="filter" placeholder="Filter…" autocomplete="off">
+  <div class="who" id="who" title="Switch profile"></div>
 </header>
 <main id="app"></main>
 <script>
@@ -57,10 +78,18 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtTime = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60; return (h ? h + ':' + String(m).padStart(2,'0') : m) + ':' + String(x).padStart(2,'0'); };
 const API = '/api/v1';
-// Errors are RFC 9457 problem documents; show their `detail`.
-const api = async (path, opts) => {
+// Errors are RFC 9457 problem documents; show their `detail`. The session is an HTTP-only cookie.
+// 401 → back to the profile picker; 403 `elevation_required` → ask for the admin password and retry.
+class ApiError extends Error { constructor(p, status) { super(p.detail || `${status}`); this.code = p.code; this.status = status; } }
+const api = async (path, opts, retried) => {
   const r = await fetch(API + path, opts);
-  if (!r.ok) { let p = {}; try { p = await r.json(); } catch {} throw new Error(p.detail || `${r.status} ${r.statusText}`); }
+  if (!r.ok) {
+    let p = {}; try { p = await r.json(); } catch {}
+    if (r.status === 401 && p.code === 'unauthorized' && !path.startsWith('/auth/')) { ME = null; showPicker(); throw new ApiError({ detail: 'Sign in first.' }, 401); }
+    if (p.code === 'elevation_required' && !retried && await askPassword()) return api(path, opts, true);
+    throw new ApiError(p, r.status);
+  }
+  if (r.status === 204) return null;
   return r.json();
 };
 const jsonBody = (method, body) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -217,7 +246,9 @@ async function viewSettings() {
       the entire file (often 20–30 s over a network share). When enabled, the server extracts them ahead of time, newest files
       first, at low priority, and pauses whenever something is playing. Turning it off stops the current extraction immediately;
       subtitles are then extracted on demand when you pick them.</div>
-      <div class="status" id="jobstatus"></div></div></label>`;
+      <div class="status" id="jobstatus"></div></div></label>
+    <h3>Profiles</h3><div id="users"></div>`;
+  renderUsers($('#users'));
   $('#bgsubs').addEventListener('change', async e => {
     await api('/system/settings', jsonBody('PATCH', { background_subtitle_extraction: e.target.checked }));
     refreshJobs();
@@ -234,8 +265,149 @@ async function refreshJobs() {
       (j.paused ? ' · paused while something is playing' : j.current ? ` · now: ${j.current}` : '');
 }
 
+// ---- Profiles & sign-in
+let ME = null;
+const avatar = (u, cls = 'av') => `<div class="${cls}" style="background:${esc(u.avatar_color)}">${esc((u.name || '?')[0].toUpperCase())}</div>`;
+const ARROWS = { up: '↑', down: '↓', left: '←', right: '→' };
+function renderWho() {
+  const w = $('#who');
+  $('#nav-settings').style.display = ME?.user.role === 'admin' ? '' : 'none';
+  w.innerHTML = ME ? `${avatar(ME.user)}<span>${esc(ME.user.name)}</span>` : '';
+  $('header nav').style.visibility = $('#filter').style.visibility = ME ? '' : 'hidden';
+}
+$('#who').addEventListener('click', async () => {
+  try { await api('/auth/sessions/current', { method: 'DELETE' }); } catch {}
+  ME = null; showPicker();
+});
+
+async function viewSetup() {
+  $('#app').innerHTML = `<div class="center"><h2>Welcome to Svala</h2>
+    <div class="sub">Create the admin profile. The password unlocks admin actions like managing users and settings.</div>
+    <form class="form" id="setup"><input name="name" placeholder="Your name" required maxlength="40">
+    <input name="password" type="password" placeholder="Admin password (8+ characters)" required minlength="8">
+    <div class="err" id="err"></div><button class="btn">Create admin</button></form></div>`;
+  $('#setup').addEventListener('submit', async e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    try {
+      await api('/setup', jsonBody('POST', { name: f.get('name'), password: f.get('password'), device_name: 'Web browser' }));
+      await loadMe(); route();
+    } catch (x) { $('#err').textContent = x.message; }
+  });
+}
+
+async function showPicker() {
+  renderWho();
+  const info = await api('/system/info');
+  if (info.setup_required) return viewSetup();
+  const profiles = (await api('/auth/profiles')).items;
+  $('#app').innerHTML = `<h2 style="text-align:center;margin-top:4vh">Who's watching?</h2><div class="picker">${profiles.map(p =>
+    `<button class="profile" data-id="${p.id}">${avatar(p)}<div>${esc(p.name)}</div><div class="lk">${p.lock === 'none' ? '&nbsp;' : p.lock === 'pin' ? '🔒 PIN' : '🔒 Pattern'}</div></button>`).join('')}</div>`;
+  document.querySelectorAll('.profile').forEach(b => b.addEventListener('click', () => unlock(profiles.find(p => p.id === +b.dataset.id))));
+  $('.profile')?.focus();
+}
+
+async function signIn(profile, secret) {
+  await api('/auth/sessions', jsonBody('POST', { user_id: profile.id, secret, device_name: 'Web browser' }));
+  await loadMe(); route();
+}
+
+function unlock(p, mode = p.lock) {
+  if (mode === 'none') return signIn(p, null).catch(x => alert(x.message));
+  const pw = p.has_password && mode !== 'password' ? `<div style="margin-top:18px"><span class="link" id="usepw">Use admin password instead</span></div>` : '';
+  const back = `<div style="margin-top:12px"><span class="link" id="back">← Back</span></div>`;
+  let entered = [];
+  const head = `<div class="center">${avatar(p)}<h2 style="margin-top:10px">${esc(p.name)}</h2>`;
+  if (mode === 'password') {
+    $('#app').innerHTML = `${head}<form class="form" id="pwf"><input type="password" name="pw" placeholder="Password" autofocus>
+      <div class="err" id="err"></div><button class="btn">Sign in</button></form>${back}</div>`;
+    $('#pwf').addEventListener('submit', e => { e.preventDefault();
+      signIn(p, { kind: 'password', value: new FormData(e.target).get('pw') }).catch(x => $('#err').textContent = x.message); });
+  } else {
+    const isPin = mode === 'pin';
+    const keys = isPin ? ['1','2','3','4','5','6','7','8','9','⌫','0','✓'] : ['','up','','left','⌫','right','','down','✓'];
+    $('#app').innerHTML = `${head}<div class="sub">${isPin ? 'Enter PIN' : 'Enter pattern with the arrows (or arrow keys)'}</div>
+      <div class="dots" id="dots"></div><div class="pad">${keys.map(k => k === '' ? '<span></span>'
+        : `<button data-k="${k}">${ARROWS[k] || k}</button>`).join('')}</div><div class="err" id="err"></div>${pw}${back}</div>`;
+    const draw = () => $('#dots').textContent = entered.map(k => isPin ? '●' : ARROWS[k]).join(' ');
+    const submit = () => signIn(p, { kind: mode, value: isPin ? entered.join('') : entered })
+      .catch(x => { entered = []; draw(); $('#err').textContent = x.message; });
+    const press = k => {
+      if (k === '⌫') entered.pop(); else if (k === '✓') return submit();
+      else if (entered.length < 8) entered.push(k);
+      $('#err').textContent = ''; draw();
+      if (isPin && entered.length === 8) submit();
+    };
+    document.querySelectorAll('.pad button').forEach(b => b.addEventListener('click', () => press(b.dataset.k)));
+    const onKey = e => {
+      if (!$('#dots')) return removeEventListener('keydown', onKey);
+      const k = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[e.key];
+      if (!isPin && k) { e.preventDefault(); press(k); }
+      else if (isPin && /^[0-9]$/.test(e.key)) press(e.key);
+      else if (e.key === 'Backspace') press('⌫');
+      else if (e.key === 'Enter') { e.preventDefault(); press('✓'); }
+    };
+    addEventListener('keydown', onKey);
+  }
+  $('#usepw')?.addEventListener('click', () => unlock(p, 'password'));
+  $('#back').addEventListener('click', showPicker);
+}
+
+// Admin password prompt, shown when an admin action needs unlocking. Resolves to true if unlocked.
+async function askPassword() {
+  while (true) {
+    const pw = prompt('Enter your admin password to unlock admin actions (15 minutes):');
+    if (pw === null) return false;
+    try { await api('/auth/sessions/current/elevate', jsonBody('POST', { password: pw }), true); await loadMe(); return true; }
+    catch (x) { alert(x.message); if (x.code !== 'invalid_credentials') return false; }
+  }
+}
+
+async function loadMe() {
+  try { ME = await api('/me'); } catch { ME = null; }
+  renderWho();
+}
+
+// ---- Users (admin)
+async function renderUsers(el) {
+  let users, libs;
+  try { [users, libs] = await Promise.all([api('/users'), api('/libraries')]); }
+  catch (x) { el.innerHTML = `<div class="note">${esc(x.message)}</div>`; return; }
+  const libName = id => libs.items.find(l => l.id === id)?.name ?? `#${id}`;
+  el.innerHTML = `<table class="users">${users.items.map(u => `<tr>
+      <td>${avatar(u)}</td><td><b>${esc(u.name)}</b><div class="status" style="margin:0">${u.role}${u.lock !== 'none' ? ' · ' + u.lock : ''}</div></td>
+      <td class="status">${u.library_access.all ? 'All libraries' : u.library_access.library_ids.map(libName).map(esc).join(', ') || 'No libraries'}</td>
+      <td>${u.id === ME?.user.id ? '' : `<span class="link" data-del="${u.id}">Delete</span>`}</td></tr>`).join('')}</table>
+    <h3>Add profile</h3>
+    <form class="form" id="adduser" style="max-width:420px">
+      <input name="name" placeholder="Name" required maxlength="40">
+      <select name="role"><option value="member">Member</option><option value="admin">Admin</option></select>
+      <input name="password" type="password" placeholder="Password (admins only)" minlength="8">
+      <select name="lock"><option value="none">No lock</option><option value="pin">PIN</option><option value="pattern">Pattern</option></select>
+      <input name="lockvalue" placeholder="PIN digits, or pattern like up up down down">
+      <div class="status">Libraries:</div>
+      <label><input type="checkbox" name="all" checked> All libraries</label>
+      ${libs.items.map(l => `<label><input type="checkbox" name="lib" value="${l.id}"> ${esc(l.name)}</label>`).join('')}
+      <div class="err" id="uerr"></div><button class="btn">Add</button></form>`;
+  el.querySelectorAll('[data-del]').forEach(a => a.addEventListener('click', async () => {
+    if (!confirm('Delete this profile?')) return;
+    try { await api(`/users/${a.dataset.del}`, { method: 'DELETE' }); renderUsers(el); } catch (x) { alert(x.message); }
+  }));
+  $('#adduser').addEventListener('submit', async e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    const lk = f.get('lock'), lv = f.get('lockvalue').trim();
+    const body = {
+      name: f.get('name'), role: f.get('role'),
+      password: f.get('role') === 'admin' ? f.get('password') : null,
+      lock: lk === 'none' ? { kind: 'none' } : { kind: lk, value: lk === 'pin' ? lv : lv.split(/[\s,]+/).filter(Boolean) },
+      library_access: { all: !!f.get('all'), library_ids: f.getAll('lib').map(Number) },
+    };
+    try { await api('/users', jsonBody('POST', body)); renderUsers(el); } catch (x) { $('#uerr').textContent = x.message; }
+  });
+}
+
 // ---- Router
 async function route() {
+  if (!ME) return showPicker().catch(e => $('#app').innerHTML = `<div class="note">${esc(e.message)}</div>`);
   const [, view, id] = location.hash.split('/');
   clearInterval(jobsTimer);
   $('#nav-shows').classList.toggle('active', !['movies', 'settings'].includes(view));
@@ -250,7 +422,7 @@ async function route() {
   } catch (e) { $('#app').innerHTML = `<div class="note">${esc(e.message)}</div>`; }
 }
 addEventListener('hashchange', route);
-route();
+loadMe().then(route);
 </script>
 </body>
 </html>
