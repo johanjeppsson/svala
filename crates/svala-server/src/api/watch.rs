@@ -78,6 +78,7 @@ pub async fn report_progress(
     }
     let row = visible_item(&s, &me, id).await?;
     let duration = row.media().and_then(|m| m.duration);
+    s.activity.progress(me.session.id, id, req.position_seconds);
     let st =
         watch::report_progress(&s.pool, me.user.id, id, req.position_seconds, duration).await?;
     Ok(Json((&st).into()))

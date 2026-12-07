@@ -4,11 +4,15 @@
 
   let settings = $state<S['Settings'] | null>(null);
   let interval = $state(60);
+  let maxTranscodes = $state(2);
+  let maxRemux = $state(8);
 
   api(() => client.GET('/api/v1/system/settings'))
     .then((s) => {
       settings = s;
       interval = s.library_scan_interval_minutes;
+      maxTranscodes = s.max_transcodes;
+      maxRemux = s.max_remux;
     })
     .catch((x) => toast(errorMessage(x), 'error'));
 
@@ -63,6 +67,35 @@
         <input type="number" min="0" max="10080" bind:value={interval} style="width:120px" aria-label="Minutes between rescans" />
         <span class="dim">minutes</span>
         <button class="ghost" disabled={interval === settings.library_scan_interval_minutes}>Save</button>
+      </form>
+    </div>
+
+    <div class="panel stack">
+      <div>
+        <b>Simultaneous streams</b> <span class="dim small">(defaults: 2 transcodes, 8 remuxes)</span>
+        <span class="d">
+          A <b>transcode</b> re-encodes the video because the device can't play it as it is (e.g. HEVC in a browser). Each
+          one can keep a CPU core or more busy, so this limit protects playback that is already running: when it's reached,
+          new playback that needs a transcode is refused until one ends. 0 allows only direct play and remuxing.
+        </span>
+        <span class="d">
+          A <b>remux</b> repackages the video without re-encoding it (sometimes converting the audio). It's light, mostly
+          reading the file. Direct play isn't limited. Lowering a limit doesn't stop anything already playing; the
+          Dashboard shows what's running and why.
+        </span>
+      </div>
+      <form
+        class="hstack"
+        onsubmit={(e) => {
+          e.preventDefault();
+          save({ max_transcodes: maxTranscodes, max_remux: maxRemux }, 'stream limits');
+        }}
+      >
+        <input type="number" min="0" max="16" bind:value={maxTranscodes} style="width:90px" aria-label="Max transcodes" />
+        <span class="dim">transcodes</span>
+        <input type="number" min="1" max="64" bind:value={maxRemux} style="width:90px" aria-label="Max remuxes" />
+        <span class="dim">remuxes</span>
+        <button class="ghost" disabled={maxTranscodes === settings.max_transcodes && maxRemux === settings.max_remux}>Save</button>
       </form>
     </div>
   </div>

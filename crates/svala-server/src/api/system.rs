@@ -44,6 +44,12 @@ pub struct Settings {
     /// Minutes between automatic rescans of all libraries; 0 turns them off (default: 60).
     /// Network shares don't report file changes, so this is how new files are found.
     pub library_scan_interval_minutes: u32,
+    /// Most full (video) transcodes at once. Each can keep a CPU core or more busy; further
+    /// playback that needs one is refused until one ends. 0 means only direct play, remux and
+    /// audio conversion. Lowering it doesn't stop running streams.
+    pub max_transcodes: u32,
+    /// Most remux / audio-only conversions at once. These are light: mostly reading and repackaging.
+    pub max_remux: u32,
 }
 
 /// Partial settings update: only fields present are changed.
@@ -53,6 +59,10 @@ pub struct SettingsPatch {
     pub background_subtitle_extraction: Option<bool>,
     /// 0–10080 (one week).
     pub library_scan_interval_minutes: Option<u32>,
+    /// 0–16.
+    pub max_transcodes: Option<u32>,
+    /// 1–64.
+    pub max_remux: Option<u32>,
 }
 
 /// Get server settings.
@@ -72,6 +82,8 @@ pub async fn get_settings(
     Ok(Json(Settings {
         background_subtitle_extraction: s.subs.background_enabled(),
         library_scan_interval_minutes: crate::jobs::scan_interval_minutes(&s.pool).await?,
+        max_transcodes: s.limits.transcode.max() as u32,
+        max_remux: s.limits.remux.max() as u32,
     }))
 }
 
@@ -99,6 +111,33 @@ pub async fn patch_settings(
             ));
         }
         db::set_setting(&s.pool, crate::jobs::SETTING_SCAN_INTERVAL, &m).await?;
+    }
+    use crate::stream::{
+        MAX_REMUX_LIMIT, MAX_TRANSCODES_LIMIT, SETTING_MAX_REMUX, SETTING_MAX_TRANSCODES,
+    };
+    if patch
+        .max_transcodes
+        .is_some_and(|n| n > MAX_TRANSCODES_LIMIT)
+    {
+        return Err(ApiError::bad_request(format!(
+            "max_transcodes must be 0–{MAX_TRANSCODES_LIMIT}."
+        )));
+    }
+    if patch
+        .max_remux
+        .is_some_and(|n| n == 0 || n > MAX_REMUX_LIMIT)
+    {
+        return Err(ApiError::bad_request(format!(
+            "max_remux must be 1–{MAX_REMUX_LIMIT}."
+        )));
+    }
+    if let Some(n) = patch.max_transcodes {
+        db::set_setting(&s.pool, SETTING_MAX_TRANSCODES, &n).await?;
+        s.limits.transcode.set_max(n as usize);
+    }
+    if let Some(n) = patch.max_remux {
+        db::set_setting(&s.pool, SETTING_MAX_REMUX, &n).await?;
+        s.limits.remux.set_max(n as usize);
     }
     if let Some(on) = patch.background_subtitle_extraction {
         db::set_setting(&s.pool, subs::SETTING_BACKGROUND, &on).await?;

@@ -262,6 +262,20 @@ pub async fn playback_plan(
     s.subs.prefetch(row.clone(), media.clone());
     let mut reasons = p.reasons;
     let summary = reasons.remove(0);
+    s.activity.planned(
+        &viewer(&me),
+        &crate::activity::ItemInfo {
+            id,
+            title: &row.title,
+            series_title: row.series_title.as_deref(),
+            season: row.season,
+            episode: row.episode,
+            duration_seconds: media.duration,
+        },
+        p.mode,
+        &summary,
+        &reasons,
+    );
     Ok(Json(PlaybackPlan {
         item_id: id,
         mode: p.mode,
@@ -313,6 +327,7 @@ pub async fn file(
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Item {id} does not exist.")))?;
     s.limits.touch_direct_play();
+    s.activity.file_read(me.session.id, id);
     let mut resp = ServeFile::new(&row.path)
         .oneshot(req)
         .await?
@@ -360,12 +375,12 @@ pub async fn stream_item(
     Query(q): Query<StreamQuery>,
 ) -> ApiResult<Response> {
     let (row, media) = load(&s, &me, id).await?;
-    let sem = if q.video == VideoOut::H264 {
+    let pool = if q.video == VideoOut::H264 {
         &s.limits.transcode
     } else {
         &s.limits.remux
     };
-    let permit = sem.clone().try_acquire_owned().map_err(|_| {
+    let slot = pool.try_acquire().ok_or_else(|| {
         ApiError::new(
             ErrorCode::Busy,
             "Too many concurrent streams of this kind; try again shortly.",
@@ -384,7 +399,8 @@ pub async fn stream_item(
         start,
     );
     tracing::info!(id, video = ?q.video, audio = ?q.audio, start, "starting ffmpeg stream");
-    Ok(stream::stream_response(args, permit)?)
+    let (stop, handle) = s.activity.stream_started(me.session.id, id);
+    Ok(stream::stream_response(args, slot, stop, handle)?)
 }
 
 /// A subtitle track as WebVTT. Timestamps are relative to the start of the file.
@@ -435,4 +451,14 @@ pub async fn subtitle(
         return Err(missing());
     };
     Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], vtt).into_response())
+}
+
+fn viewer(me: &CurrentUser) -> crate::activity::Viewer<'_> {
+    crate::activity::Viewer {
+        session_id: me.session.id,
+        user_id: me.user.id,
+        user_name: &me.user.name,
+        avatar_color: &me.user.avatar_color,
+        device_name: me.session.device_name.as_deref(),
+    }
 }

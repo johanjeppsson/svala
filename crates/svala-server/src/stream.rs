@@ -1,11 +1,12 @@
 //! ffmpeg-backed streaming (remux / audio transcode / full transcode) and subtitle conversion.
 //!
 //! Every ffmpeg child is tied to the HTTP response body: when the client disconnects the body is
-//! dropped, which drops the child (`kill_on_drop`) and releases its concurrency permit.
+//! dropped, which drops the child (`kill_on_drop`) and releases its concurrency slot.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,8 +14,8 @@ use anyhow::{Context, Result, bail};
 use axum::body::Body;
 use axum::http::{HeaderValue, Response, header};
 use futures_util::StreamExt;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::io::ReaderStream;
+use tokio_util::sync::CancellationToken;
 
 use crate::probe::MediaInfo;
 
@@ -36,26 +37,88 @@ pub enum AudioOut {
     Aac,
 }
 
-#[derive(Clone)]
-pub struct Limits {
-    transcode_max: usize,
-    remux_max: usize,
-    /// Unix seconds of the last direct-play file request (range requests arrive continuously while playing).
-    last_direct: Arc<std::sync::atomic::AtomicU64>,
-    /// Full (video) transcodes: CPU heavy.
-    pub transcode: Arc<Semaphore>,
-    /// Remux / audio-only sessions: cheap but still bounded.
-    pub remux: Arc<Semaphore>,
+/// A bounded pool of concurrent streams whose size can change at runtime. Lowering it never
+/// interrupts running streams; it only blocks new ones until enough have finished.
+#[derive(Debug)]
+pub struct SlotPool {
+    max: AtomicUsize,
+    active: AtomicUsize,
 }
 
+impl SlotPool {
+    fn new(max: usize) -> Arc<Self> {
+        Arc::new(SlotPool {
+            max: AtomicUsize::new(max),
+            active: AtomicUsize::new(0),
+        })
+    }
+
+    pub fn max(&self) -> usize {
+        self.max.load(Ordering::Relaxed)
+    }
+
+    pub fn active(&self) -> usize {
+        self.active.load(Ordering::Relaxed)
+    }
+
+    pub fn set_max(&self, max: usize) {
+        self.max.store(max, Ordering::Relaxed);
+    }
+
+    /// A slot, if fewer than `max` are in use. Released when the slot is dropped.
+    pub fn try_acquire(self: &Arc<Self>) -> Option<Slot> {
+        self.active
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < self.max()).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Slot(self.clone()))
+    }
+}
+
+/// One running stream's share of a `SlotPool`.
+#[derive(Debug)]
+pub struct Slot(Arc<SlotPool>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[derive(Clone)]
+pub struct Limits {
+    /// Unix seconds of the last direct-play file request (range requests arrive continuously while playing).
+    last_direct: Arc<AtomicU64>,
+    /// Full (video) transcodes: CPU heavy.
+    pub transcode: Arc<SlotPool>,
+    /// Remux / audio-only sessions: cheap but still bounded.
+    pub remux: Arc<SlotPool>,
+}
+
+/// Settings keys for the stream limits (CLI flags give the defaults).
+pub const SETTING_MAX_TRANSCODES: &str = "max_transcodes";
+pub const SETTING_MAX_REMUX: &str = "max_remux";
+pub const MAX_TRANSCODES_LIMIT: u32 = 16;
+pub const MAX_REMUX_LIMIT: u32 = 64;
+
 impl Limits {
+    /// Applies limits saved as settings, if any.
+    pub async fn load_settings(&self, pool: &sqlx::SqlitePool) -> Result<()> {
+        if let Some(n) = crate::db::get_setting::<u32>(pool, SETTING_MAX_TRANSCODES).await? {
+            self.transcode.set_max(n as usize);
+        }
+        if let Some(n) = crate::db::get_setting::<u32>(pool, SETTING_MAX_REMUX).await? {
+            self.remux.set_max(n as usize);
+        }
+        Ok(())
+    }
+
     pub fn new(transcode: usize, remux: usize) -> Self {
         Self {
-            transcode_max: transcode,
-            remux_max: remux,
             last_direct: Default::default(),
-            transcode: Arc::new(Semaphore::new(transcode)),
-            remux: Arc::new(Semaphore::new(remux)),
+            transcode: SlotPool::new(transcode),
+            remux: SlotPool::new(remux),
         }
     }
 
@@ -66,26 +129,15 @@ impl Limits {
             .unwrap_or(0)
     }
 
-    pub fn transcode_max(&self) -> usize {
-        self.transcode_max
-    }
-
-    pub fn remux_max(&self) -> usize {
-        self.remux_max
-    }
-
     pub fn touch_direct_play(&self) {
-        self.last_direct
-            .store(Self::now(), std::sync::atomic::Ordering::Relaxed);
+        self.last_direct.store(Self::now(), Ordering::Relaxed);
     }
 
     /// True when nothing is being played: no ffmpeg streams and no recent direct-play reads.
     pub fn playback_idle(&self) -> bool {
-        self.transcode.available_permits() == self.transcode_max
-            && self.remux.available_permits() == self.remux_max
-            && Self::now()
-                .saturating_sub(self.last_direct.load(std::sync::atomic::Ordering::Relaxed))
-                > 30
+        self.transcode.active() == 0
+            && self.remux.active() == 0
+            && Self::now().saturating_sub(self.last_direct.load(Ordering::Relaxed)) > 30
     }
 }
 
@@ -158,7 +210,15 @@ pub fn ffmpeg_args(
     a
 }
 
-pub fn stream_response(args: Vec<String>, permit: OwnedSemaphorePermit) -> Result<Response<Body>> {
+/// Runs ffmpeg and streams its output. The stream ends when the client disconnects or `stop` is
+/// cancelled (an admin stopped the playback); either way ffmpeg is killed and the slot freed.
+/// `keep` lives as long as the stream (e.g. the now-playing registration).
+pub fn stream_response(
+    args: Vec<String>,
+    slot: Slot,
+    stop: CancellationToken,
+    keep: impl Send + 'static,
+) -> Result<Response<Body>> {
     let mut child = tokio::process::Command::new("ffmpeg")
         .args(&args)
         .stdin(Stdio::null())
@@ -177,12 +237,15 @@ pub fn stream_response(args: Vec<String>, permit: OwnedSemaphorePermit) -> Resul
     // The guard lives as long as the body stream; dropping it kills ffmpeg, reaps it and frees the permit.
     let guard = ChildGuard {
         child: Some(child),
-        _permit: permit,
+        _slot: slot,
+        _keep: Box::new(keep),
     };
-    let body = ReaderStream::with_capacity(stdout, 256 * 1024).map(move |chunk| {
-        let _keep = &guard;
-        chunk
-    });
+    let body = ReaderStream::with_capacity(stdout, 256 * 1024)
+        .take_until(stop.cancelled_owned())
+        .map(move |chunk| {
+            let _keep = &guard;
+            chunk
+        });
     let mut resp = Response::new(Body::from_stream(body));
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
@@ -193,7 +256,8 @@ pub fn stream_response(args: Vec<String>, permit: OwnedSemaphorePermit) -> Resul
 /// Kills and reaps an ffmpeg child when dropped (client disconnected or stream finished).
 struct ChildGuard {
     child: Option<tokio::process::Child>,
-    _permit: OwnedSemaphorePermit,
+    _slot: Slot,
+    _keep: Box<dyn Send>,
 }
 
 impl Drop for ChildGuard {
