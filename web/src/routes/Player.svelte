@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sized } from '../lib/images';
   import { onDestroy } from 'svelte';
   import { api, client, errorMessage, type S } from '../lib/api/client';
   import { CAPS } from '../lib/caps';
@@ -134,6 +135,7 @@
           bind:this={video}
           controls
           playsinline
+          poster={sized(item.images.thumb ?? item.images.backdrop ?? item.series_images?.backdrop, 1280)}
           ontimeupdate={() => {
             if (!scrubbing) currentTime = position();
             if (!video!.paused) report();

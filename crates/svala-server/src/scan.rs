@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tracing::{info, warn};
 
-use crate::{db, names, nfo, probe};
+use crate::{artwork, db, names, nfo, probe};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum LibKind {
@@ -59,8 +59,10 @@ struct Found {
     mtime: i64,
 }
 
-fn walk(root: &Path) -> Vec<Found> {
-    walkdir::WalkDir::new(root)
+/// Video files to scan, and image files (artwork candidates), under `root`.
+fn walk(root: &Path) -> (Vec<Found>, Vec<artwork::ImageFile>) {
+    let mut images = vec![];
+    let videos = walkdir::WalkDir::new(root)
         .follow_links(true)
         .into_iter()
         .filter_entry(|e| {
@@ -73,6 +75,16 @@ fn walk(root: &Path) -> Vec<Found> {
         .filter(|e| e.file_type().is_file())
         .filter(|e| {
             let p = e.path();
+            if artwork::is_image(p) {
+                if let Some((size, mtime)) = size_mtime(e) {
+                    images.push(artwork::ImageFile {
+                        path: p.to_owned(),
+                        size,
+                        mtime,
+                    });
+                }
+                return false;
+            }
             let ext = p
                 .extension()
                 .and_then(|x| x.to_str())
@@ -89,20 +101,26 @@ fn walk(root: &Path) -> Vec<Found> {
                 && stem != "sample"
         })
         .filter_map(|e| {
-            let md = e.metadata().ok()?;
-            let mtime = md
-                .modified()
-                .ok()?
-                .duration_since(UNIX_EPOCH)
-                .ok()?
-                .as_secs() as i64;
+            let (size, mtime) = size_mtime(&e)?;
             Some(Found {
                 path: e.into_path(),
-                size: md.len() as i64,
+                size,
                 mtime,
             })
         })
-        .collect()
+        .collect();
+    (videos, images)
+}
+
+fn size_mtime(e: &walkdir::DirEntry) -> Option<(i64, i64)> {
+    let md = e.metadata().ok()?;
+    let mtime = md
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    Some((md.len() as i64, mtime))
 }
 
 fn lang_code(token: &str) -> Option<String> {
@@ -281,7 +299,7 @@ pub async fn scan_library(
     let library_id = lib.id;
     info!(root = %root.display(), ?kind, "walking");
     let walk_root = root.clone();
-    let found = tokio::task::spawn_blocking(move || walk(&walk_root)).await?;
+    let (found, images) = tokio::task::spawn_blocking(move || walk(&walk_root)).await?;
     let known = db::known_files(pool, &root_str).await?;
     // An unmounted network share looks like an empty folder. Never treat that as "everything was
     // deleted": it would drop the library and everyone's watch state.
@@ -415,6 +433,8 @@ pub async fn scan_library(
     }
     stats.removed = db::delete_missing(pool, &root_str, &seen).await?;
     db::assign_library(pool, &root_str, library_id).await?;
+    let artwork = artwork::sync_library(pool, library_id, &images).await?;
+    info!(artwork, "artwork matched");
     Ok(stats)
 }
 

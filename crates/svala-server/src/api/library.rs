@@ -45,6 +45,39 @@ impl ListQuery {
     }
 }
 
+/// Artwork. Each is a URL of `getImage`, valid as long as the image doesn't change (so it can
+/// be cached indefinitely). Add `&width=<pixels>` to get a smaller copy.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema, PartialEq)]
+pub struct Images {
+    /// Portrait (2:3) key art.
+    pub poster: Option<String>,
+    /// Landscape (16:9) background, usually without text.
+    pub backdrop: Option<String>,
+    /// The title as a transparent logo.
+    pub logo: Option<String>,
+    /// Wide banner (about 5.4:1).
+    pub banner: Option<String>,
+    /// Episode still (16:9).
+    pub thumb: Option<String>,
+}
+
+impl Images {
+    /// From the `{"poster": "12?v=abc"}` JSON the database queries produce.
+    pub fn from_json(json: Option<&str>) -> Self {
+        let map: BTreeMap<String, String> = json
+            .and_then(|j| serde_json::from_str(j).ok())
+            .unwrap_or_default();
+        let url = |k: &str| map.get(k).map(|v| format!("/api/v1/images/{v}"));
+        Images {
+            poster: url("poster"),
+            backdrop: url("backdrop"),
+            logo: url("logo"),
+            banner: url("banner"),
+            thumb: url("thumb"),
+        }
+    }
+}
+
 /// A TV series.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Series {
@@ -57,6 +90,7 @@ pub struct Series {
     pub episode_count: i64,
     /// Episodes the signed-in user has played.
     pub played_episode_count: i64,
+    pub images: Images,
 }
 
 impl From<db::ShowRow> for Series {
@@ -69,6 +103,7 @@ impl From<db::ShowRow> for Series {
             provider_ids: serde_json::from_str(&r.ids).unwrap_or_default(),
             episode_count: r.episodes,
             played_episode_count: r.played_episodes,
+            images: Images::from_json(r.images.as_deref()),
         }
     }
 }
@@ -116,6 +151,11 @@ pub struct Item {
     pub probe_error: Option<String>,
     /// The signed-in user's watch state.
     pub user_data: UserItemData,
+    /// The item's own artwork: posters and backdrops for movies, `thumb` for episodes.
+    pub images: Images,
+    /// For episodes: the series' artwork, e.g. for a poster or backdrop when the episode has
+    /// no thumb.
+    pub series_images: Option<Images>,
 }
 
 /// A user's watch state for an item.
@@ -191,6 +231,10 @@ impl Item {
             size_bytes: r.size,
             probe_error: r.probe_error.clone(),
             user_data: UserItemData::from(&state),
+            images: Images::from_json(r.images.as_deref()),
+            series_images: r
+                .show_id
+                .map(|_| Images::from_json(r.series_images.as_deref())),
         }
     }
 }

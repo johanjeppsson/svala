@@ -119,10 +119,17 @@ async fn main() -> Result<()> {
                 jobs.clone(),
                 pool.clone(),
             ));
-            let state = api::AppState::new(pool, limits, subs, jobs).with_paths(api::ServerPaths {
-                db: Some(cli.db.clone()),
-                cache_dir: Some(cache_dir.clone()),
-            });
+            let state = api::AppState::new(pool.clone(), limits.clone(), subs, jobs).with_paths(
+                api::ServerPaths {
+                    db: Some(cli.db.clone()),
+                    cache_dir: Some(cache_dir.clone()),
+                },
+            );
+            tokio::spawn(svala_server::artwork::run_warmer(
+                state.images.clone(),
+                pool,
+                limits,
+            ));
             let app = api::router(state).layer(tower_http::trace::TraceLayer::new_for_http());
             let listener = tokio::net::TcpListener::bind(listen).await?;
             tracing::info!(%listen, "listening");
