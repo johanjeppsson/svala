@@ -1,0 +1,1533 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Svala API",
+    "description": "Svala media server API. Conventions: https://github.com/johanjeppsson/svala/blob/main/docs/API.md",
+    "license": {
+      "name": "AGPL-3.0-or-later",
+      "identifier": "AGPL-3.0-or-later"
+    },
+    "version": "1"
+  },
+  "paths": {
+    "/api/v1/items/{id}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Get one item (movie or episode).",
+        "operationId": "getItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/file": {
+      "get": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "The original file, with HTTP range support (direct play).",
+        "operationId": "getItemFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "206": {
+            "description": "Partial content (range request)",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/playback-plan": {
+      "post": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "Decide how to play an item on this client, and explain why.",
+        "description": "Clients report their capabilities; the server picks the cheapest way to deliver the item\n(direct play → remux → audio-only transcode → full transcode) and returns the URL to play.",
+        "operationId": "createPlaybackPlan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The file couldn't be analysed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/stream": {
+      "get": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "A progressive fragmented-MP4 stream produced by ffmpeg (remux or transcode).",
+        "description": "Clients normally use the `url` from a playback plan rather than building this themselves.",
+        "operationId": "getItemStream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "video",
+            "in": "query",
+            "description": "`copy` or `h264`.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VideoOut"
+            }
+          },
+          {
+            "name": "audio",
+            "in": "query",
+            "description": "`copy` or `aac`.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AudioOut"
+            }
+          },
+          {
+            "name": "audio_stream_index",
+            "in": "query",
+            "description": "Audio stream to include. Defaults to the file's default track.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "start_seconds",
+            "in": "query",
+            "description": "Start position. The returned stream's timestamps start at 0.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fragmented MP4 stream",
+            "content": {
+              "video/mp4": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many concurrent streams",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/subtitles/{subtitle_id}": {
+      "get": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "A subtitle track as WebVTT. Timestamps are relative to the start of the file.",
+        "operationId": "getSubtitle",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "subtitle_id",
+            "in": "path",
+            "description": "A subtitle `id` from the playback plan",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "WebVTT",
+            "content": {
+              "text/vtt": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/movies": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "List movies.",
+        "operationId": "listMovies",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive substring filter on the title.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of items to return (1–500).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "The OpenAPI description of this API.",
+        "operationId": "getOpenApi",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 document",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/series": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "List series.",
+        "operationId": "listSeries",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive substring filter on the title.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of items to return (1–500).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/series/{id}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Get one series.",
+        "operationId": "getSeries",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Series id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Series"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/series/{id}/episodes": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "List a series' episodes, ordered by season and episode number.",
+        "operationId": "listEpisodes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Series id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "season",
+            "in": "query",
+            "description": "Only episodes of this season.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/info": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Basic server information. Useful for clients to check they're talking to a Svala server.",
+        "operationId": "getServerInfo",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/jobs": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "What the server is doing: background jobs and active streams.",
+        "operationId": "getJobs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jobs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/reports/playback": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Dry run: how would a client profile play the whole library, and why?",
+        "operationId": "getPlaybackReport",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "description": "Built-in client profile: `chrome` or `android-tv`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "chrome"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get server settings.",
+        "operationId": "getSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Change server settings. Changes apply immediately and persist across restarts.",
+        "operationId": "updateSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AudioStream": {
+        "type": "object",
+        "description": "An audio stream in the file.",
+        "required": [
+          "index",
+          "codec",
+          "channels",
+          "default",
+          "selected",
+          "label"
+        ],
+        "properties": {
+          "channels": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "codec": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Stream index within the file; pass as `audio_stream_index` to select it.",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string",
+            "description": "Ready-to-display label."
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Language code as found in the file (ISO 639-1 or 639-2), if any."
+          },
+          "selected": {
+            "type": "boolean",
+            "description": "The stream this plan plays."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CauseCount": {
+        "type": "object",
+        "description": "Number of items not direct-played for a given reason.",
+        "required": [
+          "mode",
+          "cause",
+          "count"
+        ],
+        "properties": {
+          "cause": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PlaybackMode"
+          }
+        }
+      },
+      "ClientCapabilities": {
+        "type": "object",
+        "description": "What a client can play. The server uses this to decide how to deliver media.",
+        "required": [
+          "name",
+          "containers",
+          "video_codecs",
+          "audio_codecs"
+        ],
+        "properties": {
+          "audio_codecs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Decodable audio codecs (ffmpeg names): `aac`, `mp3`, `opus`, `flac`, `vorbis`, `ac3`, `eac3`, `dts`, `truehd`.",
+            "example": [
+              "aac",
+              "mp3",
+              "opus",
+              "flac"
+            ]
+          },
+          "audio_track_switching": {
+            "type": "boolean",
+            "description": "Whether the client can switch between audio tracks inside one file.\nBrowsers generally can't, so choosing a non-default track then requires a remux."
+          },
+          "containers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Playable containers: `mp4`, `mkv`, `webm`, `mov`, `mpegts`, `avi`.",
+            "example": [
+              "mp4",
+              "webm"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Client name, used in explanations (e.g. \"Chrome\").",
+            "example": "Chrome"
+          },
+          "video_codecs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Decodable video codecs. ffmpeg codec names, with a `_10bit` suffix for 10-bit support:\n`h264`, `h264_10bit`, `hevc`, `hevc_10bit`, `vp9`, `av1`, `av1_10bit`, `mpeg4`.",
+            "example": [
+              "h264",
+              "vp9",
+              "av1"
+            ]
+          }
+        }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Stable machine-readable error codes. Clients should treat unknown codes like `internal`.",
+        "enum": [
+          "bad_request",
+          "unauthorized",
+          "forbidden",
+          "not_found",
+          "conflict",
+          "unprocessable",
+          "busy",
+          "internal"
+        ]
+      },
+      "Item": {
+        "type": "object",
+        "description": "A playable item (movie or episode).",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "provider_ids",
+          "file_name",
+          "size_bytes"
+        ],
+        "properties": {
+          "container": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Container, derived from the file extension: `mkv`, `mp4`, ..."
+          },
+          "duration_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "episode_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          },
+          "overview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "probe_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the file couldn't be analysed; such items can't be played."
+          },
+          "provider_ids": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "season_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "series_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Set for episodes."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "video": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VideoInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "ItemKind": {
+        "type": "string",
+        "description": "Kind of playable item.",
+        "enum": [
+          "movie",
+          "episode"
+        ]
+      },
+      "ItemPage": {
+        "type": "object",
+        "description": "A page of items.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of matching items (across all pages)."
+          }
+        }
+      },
+      "Jobs": {
+        "type": "object",
+        "description": "Background work and active streams.",
+        "required": [
+          "subtitle_extraction",
+          "streams"
+        ],
+        "properties": {
+          "streams": {
+            "$ref": "#/components/schemas/StreamStatus"
+          },
+          "subtitle_extraction": {
+            "$ref": "#/components/schemas/SubtitleExtractionJob"
+          }
+        }
+      },
+      "ModeCount": {
+        "type": "object",
+        "description": "Number of items that would play in a given mode.",
+        "required": [
+          "mode",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PlaybackMode"
+          }
+        }
+      },
+      "PlaybackMode": {
+        "type": "string",
+        "description": "How an item is delivered, from cheapest to most expensive.",
+        "enum": [
+          "direct_play",
+          "remux",
+          "audio_transcode",
+          "full_transcode"
+        ]
+      },
+      "PlaybackPlan": {
+        "type": "object",
+        "description": "How the server will deliver an item to this client, and why.",
+        "required": [
+          "item_id",
+          "mode",
+          "summary",
+          "reasons",
+          "video",
+          "audio",
+          "url",
+          "seek_method",
+          "audio_streams",
+          "subtitles",
+          "subtitles_ready"
+        ],
+        "properties": {
+          "audio": {
+            "$ref": "#/components/schemas/StreamAction"
+          },
+          "audio_streams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AudioStream"
+            }
+          },
+          "duration_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PlaybackMode"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every decision that was made, one line each."
+          },
+          "seek_method": {
+            "$ref": "#/components/schemas/SeekMethod"
+          },
+          "subtitles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubtitleTrack"
+            }
+          },
+          "subtitles_ready": {
+            "type": "boolean",
+            "description": "Whether embedded subtitles are already extracted. If false, the first subtitle request may\ntake a while (the whole file has to be read once)."
+          },
+          "summary": {
+            "type": "string",
+            "description": "One-line explanation of `mode`."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where to play from."
+          },
+          "video": {
+            "$ref": "#/components/schemas/StreamAction"
+          }
+        }
+      },
+      "PlaybackPlanRequest": {
+        "type": "object",
+        "description": "Request for a playback plan.",
+        "required": [
+          "capabilities"
+        ],
+        "properties": {
+          "audio_stream_index": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Audio stream to play (an `index` from `audio_streams`). Defaults to the file's default track.",
+            "minimum": 0
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/ClientCapabilities",
+            "description": "What the client can play. The server decides how to deliver the item based on this."
+          }
+        }
+      },
+      "PlaybackReport": {
+        "type": "object",
+        "description": "How a client profile would play the whole library.",
+        "required": [
+          "client",
+          "total_items",
+          "unprobed_items",
+          "modes",
+          "causes"
+        ],
+        "properties": {
+          "causes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CauseCount"
+            },
+            "description": "Why items aren't direct-played, most common first."
+          },
+          "client": {
+            "type": "string"
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModeCount"
+            }
+          },
+          "total_items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unprobed_items": {
+            "type": "integer",
+            "description": "Items that couldn't be analysed.",
+            "minimum": 0
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "Error response (RFC 9457). Clients should branch on `code`, never on `detail`.",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "Stable machine-readable error code."
+          },
+          "detail": {
+            "type": "string",
+            "description": "Human-readable explanation of this occurrence. May change between versions.",
+            "example": "Item 123 does not exist."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "HTTP status code.",
+            "example": 404,
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "description": "Short, human-readable summary of the status code.",
+            "example": "Not Found"
+          },
+          "type": {
+            "type": "string",
+            "description": "Always `about:blank` for now.",
+            "example": "about:blank"
+          }
+        }
+      },
+      "SeekMethod": {
+        "type": "string",
+        "description": "How the client seeks within `url`.",
+        "enum": [
+          "native",
+          "restart"
+        ]
+      },
+      "Series": {
+        "type": "object",
+        "description": "A TV series.",
+        "required": [
+          "id",
+          "title",
+          "provider_ids",
+          "episode_count"
+        ],
+        "properties": {
+          "episode_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "overview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider_ids": {
+            "type": "object",
+            "description": "External ids by provider, e.g. `{\"tvdb\": \"12345\", \"imdb\": \"tt0000001\"}`.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "SeriesPage": {
+        "type": "object",
+        "description": "A page of series.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Series"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of matching items (across all pages)."
+          }
+        }
+      },
+      "ServerInfo": {
+        "type": "object",
+        "description": "Basic server information.",
+        "required": [
+          "name",
+          "version",
+          "api_version"
+        ],
+        "properties": {
+          "api_version": {
+            "type": "string",
+            "description": "Major API version served under `/api/<api_version>`.",
+            "example": "v1"
+          },
+          "name": {
+            "type": "string",
+            "example": "Svala"
+          },
+          "version": {
+            "type": "string",
+            "description": "Server version."
+          }
+        }
+      },
+      "Settings": {
+        "type": "object",
+        "description": "Server settings. All fields are present in responses.",
+        "required": [
+          "background_subtitle_extraction"
+        ],
+        "properties": {
+          "background_subtitle_extraction": {
+            "type": "boolean",
+            "description": "Pre-extract embedded subtitles in the background (default: true)."
+          }
+        }
+      },
+      "SettingsPatch": {
+        "type": "object",
+        "description": "Partial settings update: only fields present are changed.",
+        "properties": {
+          "background_subtitle_extraction": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StreamAction": {
+        "type": "string",
+        "description": "What happens to a stream on its way to the client.",
+        "enum": [
+          "copy",
+          "transcode"
+        ]
+      },
+      "StreamStatus": {
+        "type": "object",
+        "description": "Active streams and their limits.",
+        "required": [
+          "active_transcodes",
+          "max_transcodes",
+          "active_remuxes",
+          "max_remuxes",
+          "idle"
+        ],
+        "properties": {
+          "active_remuxes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_transcodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "idle": {
+            "type": "boolean",
+            "description": "True when nothing is playing."
+          },
+          "max_remuxes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_transcodes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "SubtitleExtractionJob": {
+        "type": "object",
+        "description": "Progress of background subtitle extraction.",
+        "required": [
+          "enabled",
+          "total",
+          "done",
+          "failed",
+          "paused"
+        ],
+        "properties": {
+          "current": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Title of the file being processed, if any."
+          },
+          "done": {
+            "type": "integer",
+            "description": "Files processed in the current pass.",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Waiting because something is playing or a player needs another file's subtitles."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Files queued in the current pass.",
+            "minimum": 0
+          }
+        }
+      },
+      "SubtitleSource": {
+        "type": "string",
+        "description": "Where a subtitle track comes from.",
+        "enum": [
+          "external",
+          "embedded"
+        ]
+      },
+      "SubtitleTrack": {
+        "type": "object",
+        "description": "A subtitle track the client can show.",
+        "required": [
+          "id",
+          "source",
+          "codec",
+          "forced",
+          "default",
+          "label"
+        ],
+        "properties": {
+          "codec": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "forced": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "description": "Opaque id, unique within the item."
+          },
+          "label": {
+            "type": "string",
+            "description": "Ready-to-display label."
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/SubtitleSource"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unavailable_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why `url` is null."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "WebVTT URL, or null if this track can't be delivered to the client yet."
+          }
+        }
+      },
+      "VideoInfo": {
+        "type": "object",
+        "description": "The main video stream of an item.",
+        "required": [
+          "codec",
+          "width",
+          "height",
+          "bit_depth"
+        ],
+        "properties": {
+          "bit_depth": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "codec": {
+            "type": "string",
+            "description": "ffmpeg codec name, e.g. `h264`, `hevc`."
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "library",
+      "description": "Browse series, episodes and movies"
+    },
+    {
+      "name": "playback",
+      "description": "Decide how to play an item, and fetch media and subtitles"
+    },
+    {
+      "name": "system",
+      "description": "Server information, settings and background jobs"
+    }
+  ]
+}

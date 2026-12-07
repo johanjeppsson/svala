@@ -182,12 +182,19 @@ async fn scan_reads_nfo_sidecars_and_streams() {
         return;
     }
     let env = setup().await;
-    let shows = db::shows(&env.pool).await.unwrap();
+    let all = db::ListParams {
+        q: None,
+        offset: 0,
+        limit: 100,
+    };
+    let (shows, _) = db::list_series(&env.pool, &all).await.unwrap();
     assert_eq!(shows.len(), 1);
     assert_eq!(shows[0].title, "The Test Show");
     assert!(shows[0].ids.contains("111111"));
 
-    let eps = db::episodes(&env.pool, shows[0].id).await.unwrap();
+    let (eps, _) = db::list_episodes(&env.pool, shows[0].id, None, &all)
+        .await
+        .unwrap();
     assert_eq!(eps.len(), 1, "junk under @eaDir must be skipped");
     let ep = &eps[0];
     assert_eq!(
@@ -227,26 +234,37 @@ async fn api_plan_stream_and_subtitles() {
     }
     let env = setup().await;
     let app = app(&env, false);
-    let show = &json_call(&app, "GET", "/api/shows", None).await[0];
+    let show = &json_call(&app, "GET", "/api/v1/series", None).await["items"][0];
     let ep = &json_call(
         &app,
         "GET",
-        &format!("/api/shows/{}/episodes", show["id"]),
+        &format!("/api/v1/series/{}/episodes", show["id"]),
         None,
     )
-    .await[0];
+    .await["items"][0];
     let id = ep["id"].as_i64().unwrap();
 
     let plan = json_call(
         &app,
         "POST",
-        &format!("/api/items/{id}/plan"),
-        Some(json!({ "caps": chrome_caps() })),
+        &format!("/api/v1/items/{id}/playback-plan"),
+        Some(json!({ "capabilities": chrome_caps() })),
     )
     .await;
-    assert_eq!(plan["plan"]["mode"], "audio_transcode");
+    assert_eq!(plan["mode"], "audio_transcode");
+    assert_eq!(
+        (plan["video"].as_str(), plan["audio"].as_str()),
+        (Some("copy"), Some("transcode"))
+    );
+    assert_eq!(plan["seek_method"], "restart");
     assert!(
-        plan["plan"]["reasons"]
+        plan["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("Audio-only transcode")
+    );
+    assert!(
+        plan["reasons"]
             .as_array()
             .unwrap()
             .iter()
@@ -269,7 +287,7 @@ async fn api_plan_stream_and_subtitles() {
     for (lang, text) in [("eng", "Hello there"), ("swe", "Hej där")] {
         let s = subs
             .iter()
-            .find(|s| s["language"] == lang && s["key"].as_str().unwrap().starts_with('e'))
+            .find(|s| s["language"] == lang && s["source"] == "embedded")
             .unwrap();
         let (status, vtt) = call(&app, "GET", s["url"].as_str().unwrap(), None).await;
         assert_eq!(status, StatusCode::OK);
@@ -280,7 +298,7 @@ async fn api_plan_stream_and_subtitles() {
         );
     }
     // Sidecar in Windows-1252 is decoded correctly.
-    let sidecar = subs.iter().find(|s| s["key"] == "x0").unwrap();
+    let sidecar = subs.iter().find(|s| s["id"] == "external-0").unwrap();
     let (_, vtt) = call(&app, "GET", sidecar["url"].as_str().unwrap(), None).await;
     assert!(String::from_utf8(vtt).unwrap().contains("Hej på dig"));
 
@@ -288,8 +306,8 @@ async fn api_plan_stream_and_subtitles() {
     let plan = json_call(
         &app,
         "POST",
-        &format!("/api/items/{id}/plan"),
-        Some(json!({ "caps": chrome_caps() })),
+        &format!("/api/v1/items/{id}/playback-plan"),
+        Some(json!({ "capabilities": chrome_caps() })),
     )
     .await;
     assert_eq!(plan["subtitles_ready"], true);
@@ -303,14 +321,14 @@ async fn background_subtitle_setting_persists_and_worker_extracts() {
     let env = setup().await;
     let app = app(&env, true);
     assert_eq!(
-        json_call(&app, "GET", "/api/settings", None).await["background_subtitle_extraction"],
+        json_call(&app, "GET", "/api/v1/system/settings", None).await["background_subtitle_extraction"],
         true
     );
 
     let off = json_call(
         &app,
         "PATCH",
-        "/api/settings",
+        "/api/v1/system/settings",
         Some(json!({ "background_subtitle_extraction": false })),
     )
     .await;
@@ -322,7 +340,7 @@ async fn background_subtitle_setting_persists_and_worker_extracts() {
         Some(false)
     );
     assert_eq!(
-        json_call(&app, "GET", "/api/jobs", None).await["subtitle_extraction"]["enabled"],
+        json_call(&app, "GET", "/api/v1/system/jobs", None).await["subtitle_extraction"]["enabled"],
         false
     );
 
@@ -344,4 +362,82 @@ async fn background_subtitle_setting_persists_and_worker_extracts() {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
     worker.abort();
+}
+
+#[tokio::test]
+async fn errors_are_problem_details() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    let app = app(&env, false);
+    let check = |status: StatusCode, code: &'static str| {
+        move |(got, body): (StatusCode, Vec<u8>)| {
+            assert_eq!(got, status, "{}", String::from_utf8_lossy(&body));
+            let p: Value = serde_json::from_slice(&body).expect("problem JSON body");
+            assert_eq!(p["code"], code);
+            assert_eq!(p["status"], status.as_u16());
+            assert!(p["detail"].as_str().is_some_and(|d| !d.is_empty()));
+        }
+    };
+    // Unknown route, unknown resource.
+    check(StatusCode::NOT_FOUND, "not_found")(call(&app, "GET", "/api/v1/nope", None).await);
+    check(StatusCode::NOT_FOUND, "not_found")(
+        call(&app, "GET", "/api/v1/items/999999", None).await,
+    );
+    check(StatusCode::NOT_FOUND, "not_found")(
+        call(&app, "GET", "/api/v1/series/999999/episodes", None).await,
+    );
+    // Extractor rejections (bad path parameter, bad query, bad JSON) use the same format.
+    check(StatusCode::BAD_REQUEST, "bad_request")(
+        call(&app, "GET", "/api/v1/items/abc", None).await,
+    );
+    check(StatusCode::BAD_REQUEST, "bad_request")(
+        call(&app, "GET", "/api/v1/series?limit=0", None).await,
+    );
+    let id = db::all_items(&env.pool).await.unwrap()[0].id;
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/items/{id}/playback-plan"),
+        Some(json!({ "nope": 1 })),
+    )
+    .await;
+    assert!(status.is_client_error());
+    assert!(serde_json::from_slice::<Value>(&body).unwrap()["code"].is_string());
+    check(StatusCode::BAD_REQUEST, "bad_request")(
+        call(
+            &app,
+            "POST",
+            &format!("/api/v1/items/{id}/playback-plan"),
+            Some(json!({ "capabilities": chrome_caps(), "audio_stream_index": 99 })),
+        )
+        .await,
+    );
+    check(StatusCode::BAD_REQUEST, "bad_request")(
+        call(
+            &app,
+            "PATCH",
+            "/api/v1/system/settings",
+            Some(json!({ "unknown_setting": true })),
+        )
+        .await,
+    );
+    // Lists are envelopes and honour paging.
+    let page = json_call(&app, "GET", "/api/v1/series?limit=1&q=test", None).await;
+    assert_eq!(
+        (
+            page["items"].as_array().unwrap().len(),
+            page["total"].as_i64()
+        ),
+        (1, Some(1))
+    );
+    let none = json_call(&app, "GET", "/api/v1/series?q=does-not-exist", None).await;
+    assert_eq!(
+        (
+            none["items"].as_array().unwrap().len(),
+            none["total"].as_i64()
+        ),
+        (0, Some(0))
+    );
 }

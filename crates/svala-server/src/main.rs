@@ -45,6 +45,8 @@ enum Cmd {
         #[arg(long, default_value = "cache")]
         cache_dir: PathBuf,
     },
+    /// Print the OpenAPI description of the HTTP API (committed as docs/openapi.json).
+    Openapi,
     /// Dry-run: how would a client profile (chrome, android-tv) play the library?
     Report {
         #[arg(default_value = "chrome")]
@@ -60,6 +62,10 @@ async fn main() -> Result<()> {
         )
         .init();
     let cli = Cli::parse();
+    if let Cmd::Openapi = cli.cmd {
+        print!("{}", api::openapi_pretty());
+        return Ok(());
+    }
     let pool = db::open(&cli.db).await?;
 
     match cli.cmd {
@@ -113,6 +119,7 @@ async fn main() -> Result<()> {
             tracing::info!(%listen, "listening");
             axum::serve(listener, app).await?;
         }
+        Cmd::Openapi => unreachable!(),
         Cmd::Report { profile } => {
             let caps = plan::builtin_profile(&profile)
                 .with_context(|| format!("unknown profile {profile} (try chrome, android-tv)"))?;

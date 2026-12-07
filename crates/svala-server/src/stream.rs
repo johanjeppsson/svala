@@ -18,14 +18,18 @@ use tokio_util::io::ReaderStream;
 
 use crate::probe::MediaInfo;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize, utoipa::ToSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum VideoOut {
     Copy,
     H264,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize, utoipa::ToSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum AudioOut {
     Copy,
@@ -60,6 +64,14 @@ impl Limits {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0)
+    }
+
+    pub fn transcode_max(&self) -> usize {
+        self.transcode_max
+    }
+
+    pub fn remux_max(&self) -> usize {
+        self.remux_max
     }
 
     pub fn touch_direct_play(&self) {
