@@ -24,7 +24,7 @@ pub struct PageQuery {
 }
 
 impl PageQuery {
-    fn params(&self) -> ApiResult<db::ListParams> {
+    pub fn params(&self) -> ApiResult<db::ListParams> {
         ListQuery {
             q: None,
             offset: self.offset,

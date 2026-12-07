@@ -108,7 +108,12 @@ async fn main() -> Result<()> {
                 .unwrap_or(true);
             subs.set_background_enabled(enabled);
             tokio::spawn(subs::run_worker(subs.clone(), pool.clone(), limits.clone()));
-            let state = api::AppState::new(pool, limits, subs);
+            let jobs = svala_server::jobs::JobRunner::start(pool.clone()).await?;
+            tokio::spawn(svala_server::jobs::run_scheduler(
+                jobs.clone(),
+                pool.clone(),
+            ));
+            let state = api::AppState::new(pool, limits, subs, jobs);
             let app = api::router(state).layer(tower_http::trace::TraceLayer::new_for_http());
             let listener = tokio::net::TcpListener::bind(listen).await?;
             tracing::info!(%listen, "listening");

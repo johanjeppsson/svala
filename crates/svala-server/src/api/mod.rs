@@ -4,6 +4,8 @@
 
 pub mod auth;
 pub mod error;
+pub mod jobs;
+pub mod libraries;
 pub mod library;
 pub mod playback;
 pub mod system;
@@ -29,16 +31,23 @@ pub struct AppState {
     pub sidecars: SidecarCache,
     pub subs: Arc<SubStore>,
     pub login_guard: Arc<crate::accounts::LoginGuard>,
+    pub jobs: Arc<crate::jobs::JobRunner>,
 }
 
 impl AppState {
-    pub fn new(pool: SqlitePool, limits: Limits, subs: Arc<SubStore>) -> Self {
+    pub fn new(
+        pool: SqlitePool,
+        limits: Limits,
+        subs: Arc<SubStore>,
+        jobs: Arc<crate::jobs::JobRunner>,
+    ) -> Self {
         AppState {
             pool,
             limits,
             sidecars: SidecarCache::default(),
             subs,
             login_guard: Default::default(),
+            jobs,
         }
     }
 }
@@ -61,7 +70,8 @@ page_type!(SeriesPage, library::Series, "A page of series.");
 page_type!(ItemPage, library::Item, "A page of items.");
 page_type!(ProfilePage, auth::Profile, "A page of sign-in profiles.");
 page_type!(UserPage, users::User, "A page of users.");
-page_type!(LibraryPage, users::Library, "A page of libraries.");
+page_type!(LibraryPage, libraries::Library, "A page of libraries.");
+page_type!(JobPage, jobs::Job, "A page of jobs.");
 
 /// Registers the authentication schemes: a bearer token, or the session cookie set at sign-in.
 struct SecuritySchemes;
@@ -106,7 +116,17 @@ impl utoipa::Modify for SecuritySchemes {
         users::delete_user,
         users::set_lock,
         users::set_password,
-        users::list_libraries,
+        libraries::list_libraries,
+        libraries::get_library,
+        libraries::create_library,
+        libraries::update_library,
+        libraries::delete_library,
+        libraries::scan_library,
+        jobs::list_jobs,
+        jobs::get_job,
+        jobs::cancel_job,
+        jobs::background_tasks,
+        system::browse_directory,
         watch::report_progress,
         watch::mark_played,
         watch::mark_unplayed,
@@ -126,7 +146,7 @@ impl utoipa::Modify for SecuritySchemes {
         system::info,
         system::get_settings,
         system::patch_settings,
-        system::jobs,
+
         system::playback_report,
         openapi_json,
     ),
@@ -171,7 +191,21 @@ pub fn router(state: AppState) -> axum::Router {
         )
         .route("/users/{id}/lock", put(users::set_lock))
         .route("/users/{id}/password", put(users::set_password))
-        .route("/libraries", get(users::list_libraries))
+        .route(
+            "/libraries",
+            get(libraries::list_libraries).post(libraries::create_library),
+        )
+        .route(
+            "/libraries/{id}",
+            get(libraries::get_library)
+                .patch(libraries::update_library)
+                .delete(libraries::delete_library),
+        )
+        .route("/libraries/{id}/scans", post(libraries::scan_library))
+        .route("/system/jobs/{id}", get(jobs::get_job))
+        .route("/system/jobs/{id}/cancel", post(jobs::cancel_job))
+        .route("/system/background-tasks", get(jobs::background_tasks))
+        .route("/system/directories", get(system::browse_directory))
         .route("/me/items/{id}/progress", put(watch::report_progress))
         .route(
             "/me/items/{id}/played",
@@ -200,7 +234,7 @@ pub fn router(state: AppState) -> axum::Router {
             "/system/settings",
             get(system::get_settings).patch(system::patch_settings),
         )
-        .route("/system/jobs", get(system::jobs))
+        .route("/system/jobs", get(jobs::list_jobs))
         .route("/system/reports/playback", get(system::playback_report))
         .route("/openapi.json", get(openapi_json))
         .fallback(error::unknown_route)

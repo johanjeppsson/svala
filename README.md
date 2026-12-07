@@ -35,6 +35,10 @@ cargo build --release
 ./target/release/svala-server serve --listen 0.0.0.0:8580
 ```
 
+Libraries can also be added through the API (`POST /api/v1/libraries`); the server then rescans
+them on a schedule (hourly by default) and on demand. A folder that suddenly looks empty (e.g. an
+unmounted network share) fails the scan instead of removing the library's contents.
+
 ## API
 
 Everything (web UI, Android apps, third-party clients) uses the same versioned HTTP API under

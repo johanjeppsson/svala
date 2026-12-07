@@ -11,9 +11,8 @@ use utoipa::ToSchema;
 use super::auth::{AdminUser, CurrentUser, Secret, normalize_lock, rfc3339, validate_password};
 use super::error::{ApiError, ApiResult, ErrorCode, Problem};
 use super::library::ListQuery;
-use super::{AppState, LibraryPage, UserPage};
+use super::{AppState, UserPage};
 use crate::accounts::{self, UserRow};
-use crate::db;
 
 /// Role of a user.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
@@ -502,55 +501,4 @@ pub async fn set_password(
     let keep = (me.user.id == id).then_some(me.session.id);
     accounts::delete_other_sessions(&s.pool, id, keep).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// Kind of media in a library.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum LibraryKind {
-    Tv,
-    Movies,
-}
-
-/// A media library (one scanned folder).
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct Library {
-    pub id: i64,
-    pub name: String,
-    pub kind: LibraryKind,
-}
-
-/// Libraries visible to the signed-in user.
-#[utoipa::path(
-    get, path = "/api/v1/libraries", tag = "library", operation_id = "listLibraries",
-    security(("bearer" = []), ("cookie" = [])),
-    params(ListQuery),
-    responses(
-        (status = 200, body = LibraryPage),
-        (status = 401, body = Problem, content_type = "application/problem+json"),
-    )
-)]
-pub async fn list_libraries(
-    State(s): State<AppState>,
-    me: CurrentUser,
-    Query(q): Query<ListQuery>,
-) -> ApiResult<Json<LibraryPage>> {
-    let p = q.params()?;
-    let rows = db::libraries(&s.pool, me.access()).await?;
-    let total = rows.len() as i64;
-    let items = rows
-        .into_iter()
-        .skip(p.offset as usize)
-        .take(p.limit as usize)
-        .map(|l| Library {
-            id: l.id,
-            name: l.name,
-            kind: if l.kind == "tv" {
-                LibraryKind::Tv
-            } else {
-                LibraryKind::Movies
-            },
-        })
-        .collect();
-    Ok(Json(LibraryPage { items, total }))
 }

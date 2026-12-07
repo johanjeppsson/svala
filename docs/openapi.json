@@ -664,7 +664,372 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Add a library. Its first scan starts right away.",
+        "description": "Libraries can't overlap: a folder inside another library (or containing one) is rejected.\nNew libraries are visible to users with access to all libraries; grant others access per user.",
+        "operationId": "createLibrary",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateLibraryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Library"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Folder doesn't exist or isn't readable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin, or admin actions not unlocked (`elevation_required`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Name taken, or the folder overlaps another library",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/libraries/{id}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Get a library.",
+        "operationId": "getLibrary",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Library id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Library"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Remove a library from Svala, with its items and everyone's watch state for them.\nFiles on disk are not touched. A running scan of the library is cancelled first.",
+        "operationId": "deleteLibrary",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Library id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Rename a library.",
+        "operationId": "updateLibrary",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Library id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLibraryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Library"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Name taken",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/libraries/{id}/scans": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Scan a library now.",
+        "description": "Scans are incremental: only new and changed files are analysed, and removed files are dropped.\nIf a scan of this library is already queued or running, that job is returned instead.",
+        "operationId": "scanLibrary",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Library id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Scan queued; follow it at the `Location` header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1563,6 +1928,121 @@
         }
       }
     },
+    "/api/v1/system/background-tasks": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Status of continuous background work: subtitle extraction and automatic rescans.",
+        "operationId": "getBackgroundTasks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackgroundTasks"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin, or admin actions not unlocked (`elevation_required`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/system/directories": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Browse folders on the server, e.g. to pick a library folder.",
+        "operationId": "browseDirectory",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Absolute folder path; defaults to `/`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryListing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an absolute path, or not a readable folder",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin, or admin actions not unlocked (`elevation_required`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/system/info": {
       "get": {
         "tags": [
@@ -1588,14 +2068,50 @@
         "tags": [
           "system"
         ],
-        "summary": "What the server is doing: background jobs and active streams.",
-        "operationId": "getJobs",
+        "summary": "Jobs, newest first: queued and running ones with live progress, then recent history.",
+        "operationId": "listJobs",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of items to return (1–500).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jobs"
+                  "$ref": "#/components/schemas/JobPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -1611,6 +2127,142 @@
           },
           "403": {
             "description": "Not an admin, or admin actions not unlocked (`elevation_required`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/system/jobs/{id}": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get a job.",
+        "operationId": "getJob",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/system/jobs/{id}/cancel": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Cancel a queued or running job. Finished jobs are returned unchanged.",
+        "description": "Cancelling a running scan keeps what it found so far; the next scan continues from there.",
+        "operationId": "cancelJob",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled (running jobs stop within a few seconds)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2421,6 +3073,22 @@
         "description": "Avatar background color as `#rrggbb`.",
         "example": "#6aa8ff"
       },
+      "BackgroundTasks": {
+        "type": "object",
+        "description": "Continuous background work.",
+        "required": [
+          "subtitle_extraction",
+          "scheduled_scans"
+        ],
+        "properties": {
+          "scheduled_scans": {
+            "$ref": "#/components/schemas/ScheduledScanStatus"
+          },
+          "subtitle_extraction": {
+            "$ref": "#/components/schemas/SubtitleExtractionStatus"
+          }
+        }
+      },
       "CauseCount": {
         "type": "object",
         "description": "Number of items not direct-played for a given reason.",
@@ -2499,6 +3167,31 @@
           }
         }
       },
+      "CreateLibraryRequest": {
+        "type": "object",
+        "description": "New library.",
+        "required": [
+          "path",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LibraryKind"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Defaults to the folder name."
+          },
+          "path": {
+            "type": "string",
+            "description": "Absolute folder path on the server. Use `GET /system/directories` to browse."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateUserRequest": {
         "type": "object",
         "description": "New user.",
@@ -2564,6 +3257,51 @@
           "left",
           "right"
         ]
+      },
+      "DirectoryEntry": {
+        "type": "object",
+        "description": "A subfolder.",
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Absolute path, to browse into or use as a library folder."
+          }
+        }
+      },
+      "DirectoryListing": {
+        "type": "object",
+        "description": "The subfolders of a folder on the server.",
+        "required": [
+          "path",
+          "directories"
+        ],
+        "properties": {
+          "directories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryEntry"
+            },
+            "description": "Subfolders sorted by name. Hidden folders and NAS system folders are left out."
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The folder above; null at `/`."
+          },
+          "path": {
+            "type": "string",
+            "description": "The folder listed (absolute, with symlinks resolved)."
+          }
+        }
       },
       "ElevateRequest": {
         "type": "object",
@@ -2742,40 +3480,193 @@
           }
         }
       },
-      "Jobs": {
+      "Job": {
         "type": "object",
-        "description": "Background work and active streams.",
-        "required": [
-          "subtitle_extraction",
-          "streams"
-        ],
-        "properties": {
-          "streams": {
-            "$ref": "#/components/schemas/StreamStatus"
-          },
-          "subtitle_extraction": {
-            "$ref": "#/components/schemas/SubtitleExtractionJob"
-          }
-        }
-      },
-      "Library": {
-        "type": "object",
-        "description": "A media library (one scanned folder).",
+        "description": "A unit of background work.",
         "required": [
           "id",
-          "name",
-          "kind"
+          "kind",
+          "state",
+          "trigger",
+          "progress_done",
+          "created_at"
         ],
         "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339 timestamps."
+          },
+          "current": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What's being worked on right now (e.g. a file name), while running."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the job failed, in plain language."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "integer",
             "format": "int64"
           },
           "kind": {
+            "$ref": "#/components/schemas/JobKind"
+          },
+          "library_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For library scans (null if the library has since been removed)."
+          },
+          "library_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "progress_done": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Units of work done (files, for scans)."
+          },
+          "progress_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Units of work in total; null while unknown (e.g. still listing the folder)."
+          },
+          "scan_result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScanResult",
+                "description": "Set when a library scan succeeded."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/JobTrigger"
+          }
+        }
+      },
+      "JobKind": {
+        "type": "string",
+        "description": "What a job does.",
+        "enum": [
+          "library_scan"
+        ]
+      },
+      "JobPage": {
+        "type": "object",
+        "description": "A page of jobs.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of matching items (across all pages)."
+          }
+        }
+      },
+      "JobState": {
+        "type": "string",
+        "description": "Lifecycle of a job: `queued` → `running` → `succeeded` | `failed` | `cancelled`.",
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "JobTrigger": {
+        "type": "string",
+        "description": "Why a job was started.",
+        "enum": [
+          "manual",
+          "scheduled",
+          "library_added"
+        ]
+      },
+      "Library": {
+        "type": "object",
+        "description": "A media library: one folder on the server, scanned for videos.",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "path",
+          "item_count"
+        ],
+        "properties": {
+          "active_scan_job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The scan job queued or running for this library, if any (see `GET /system/jobs/{id}`)."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Movies or episodes found."
+          },
+          "kind": {
             "$ref": "#/components/schemas/LibraryKind"
+          },
+          "last_scanned_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339 time the last successful scan finished (null if never)."
           },
           "name": {
             "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Folder on the server."
           }
         }
       },
@@ -2804,7 +3695,7 @@
       },
       "LibraryKind": {
         "type": "string",
-        "description": "Kind of media in a library.",
+        "description": "Kind of media in a library. Decides how folders and file names are interpreted.",
         "enum": [
           "tv",
           "movies"
@@ -3196,6 +4087,70 @@
           "member"
         ]
       },
+      "ScanResult": {
+        "type": "object",
+        "description": "Outcome of a library scan.",
+        "required": [
+          "files",
+          "unchanged",
+          "probed",
+          "errors",
+          "removed"
+        ],
+        "properties": {
+          "errors": {
+            "type": "integer",
+            "description": "Files that couldn't be analysed (they're listed but can't be played).",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "description": "Video files found.",
+            "minimum": 0
+          },
+          "probed": {
+            "type": "integer",
+            "description": "New or changed files analysed.",
+            "minimum": 0
+          },
+          "removed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items dropped because their files are gone.",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "description": "Files skipped because they hadn't changed since the last scan.",
+            "minimum": 0
+          }
+        }
+      },
+      "ScheduledScanStatus": {
+        "type": "object",
+        "description": "Automatic library rescans (see the `library_scan_interval_minutes` setting).",
+        "required": [
+          "enabled",
+          "interval_minutes"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "interval_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "next_run_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339 time of the next automatic rescan (null when disabled)."
+          }
+        }
+      },
       "Secret": {
         "oneOf": [
           {
@@ -3421,12 +4376,19 @@
         "type": "object",
         "description": "Server settings. All fields are present in responses.",
         "required": [
-          "background_subtitle_extraction"
+          "background_subtitle_extraction",
+          "library_scan_interval_minutes"
         ],
         "properties": {
           "background_subtitle_extraction": {
             "type": "boolean",
             "description": "Pre-extract embedded subtitles in the background (default: true)."
+          },
+          "library_scan_interval_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes between automatic rescans of all libraries; 0 turns them off (default: 60).\nNetwork shares don't report file changes, so this is how new files are found.",
+            "minimum": 0
           }
         }
       },
@@ -3439,6 +4401,15 @@
               "boolean",
               "null"
             ]
+          },
+          "library_scan_interval_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0–10080 (one week).",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -3517,42 +4488,9 @@
           "transcode"
         ]
       },
-      "StreamStatus": {
+      "SubtitleExtractionStatus": {
         "type": "object",
-        "description": "Active streams and their limits.",
-        "required": [
-          "active_transcodes",
-          "max_transcodes",
-          "active_remuxes",
-          "max_remuxes",
-          "idle"
-        ],
-        "properties": {
-          "active_remuxes": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "active_transcodes": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "idle": {
-            "type": "boolean",
-            "description": "True when nothing is playing."
-          },
-          "max_remuxes": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "max_transcodes": {
-            "type": "integer",
-            "minimum": 0
-          }
-        }
-      },
-      "SubtitleExtractionJob": {
-        "type": "object",
-        "description": "Progress of background subtitle extraction.",
+        "description": "Background subtitle extraction (see the `background_subtitle_extraction` setting).",
         "required": [
           "enabled",
           "total",
@@ -3658,6 +4596,19 @@
             "description": "WebVTT URL, or null if this track can't be delivered to the client yet."
           }
         }
+      },
+      "UpdateLibraryRequest": {
+        "type": "object",
+        "description": "Library changes. The folder and kind can't change: add a new library instead.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "UpdateUserRequest": {
         "type": "object",
