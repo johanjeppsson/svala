@@ -8,6 +8,9 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.svala.tv.ui.ConnectScreen
@@ -31,14 +34,23 @@ class MainActivity : ComponentActivity() {
                 val loader = rememberImageLoader(vm.api)
                 CompositionLocalProvider(LocalApp provides vm, LocalImages provides loader) {
                     BackHandler(enabled = vm.stack.size > 1) { vm.back() }
-                    when (val s = vm.screen) {
+                    // Each screen on the back stack keeps its saved state (scroll positions, the
+                    // chosen season) so going back returns to the same place.
+                    val holder = rememberSaveableStateHolder()
+                    val keys = vm.stack.map { it.toString() }
+                    val seen = remember { mutableSetOf<String>() }
+                    seen += keys.last()
+                    LaunchedEffect(keys) {
+                        (seen - keys.toSet()).forEach { holder.removeState(it); seen -= it }
+                    }
+                    holder.SaveableStateProvider(keys.last()) { when (val s = vm.screen) {
                         Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Svala") }
                         Screen.Connect -> ConnectScreen()
                         Screen.Profiles -> ProfilesScreen()
                         Screen.Home -> HomeScreen()
                         is Screen.Series -> SeriesScreen(s.id)
                         is Screen.Player -> PlayerScreen(s.itemId)
-                    }
+                    } }
                 }
             }
         }

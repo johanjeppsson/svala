@@ -17,9 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -32,8 +32,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabRow
 import androidx.tv.material3.Text
-import app.svala.core.Item
-import app.svala.core.Series
 import app.svala.tv.Screen
 
 /** A series: what to watch next, seasons and episodes. */
@@ -41,30 +39,26 @@ import app.svala.tv.Screen
 fun SeriesScreen(id: Long) {
     val app = LocalApp.current
     val api = app.api ?: return
-    var series by remember { mutableStateOf<Series?>(null) }
-    var episodes by remember { mutableStateOf<List<Item>>(emptyList()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(id) {
-        try {
-            series = api.seriesById(id)
-            episodes = api.episodes(id).items
-        } catch (e: Exception) {
-            error = e.message
-        }
-    }
-    val s = series
-    if (s == null) {
-        error?.let { Text("Can't load the series: $it", modifier = Modifier.padding(48.dp)) }
+    val catalog = app.catalog ?: return
+    // Coming back from the player: focus the episode that was played, not Play.
+    val returning = remember { app.focusKey != null }
+    LaunchedEffect(id) { catalog.refreshSeries(id) }
+    val content = catalog.series[id]
+    if (content == null) {
+        catalog.error?.let { Text("Can't load the series: $it", modifier = Modifier.padding(48.dp)) }
         return
     }
+    val s = content.series
+    val episodes = content.episodes
     // Resume what's in progress, else the first unwatched episode.
     val next = episodes.firstOrNull { it.userData.positionSeconds > 0 && !it.userData.played }
         ?: episodes.firstOrNull { !it.userData.played }
         ?: episodes.firstOrNull()
     val seasons = episodes.map { it.seasonNumber ?: 0 }.distinct()
-    var season by remember(seasons) { mutableLongStateOf(next?.seasonNumber ?: seasons.firstOrNull() ?: 0) }
+    var season by rememberSaveable { mutableLongStateOf(next?.seasonNumber ?: seasons.firstOrNull() ?: 0) }
     val play = remember { FocusRequester() }
-    LaunchedEffect(next != null) { if (next != null) runCatching { play.requestFocus() } }
+    LaunchedEffect(Unit) { if (!returning && next != null) runCatching { play.requestFocus() } }
+    RestoreFocus("play", play)
 
     Box(Modifier.fillMaxSize()) {
         Art(api.image(s.images.backdrop, 1280), "", Modifier.fillMaxSize())
@@ -85,7 +79,7 @@ fun SeriesScreen(id: Long) {
             }
             if (next != null) {
                 val resuming = next.userData.positionSeconds > 0 && !next.userData.played
-                Button(onClick = { app.push(Screen.Player(next.id)) }, modifier = Modifier.focusRequester(play)) {
+                Button(onClick = { app.focusKey = "play"; app.push(Screen.Player(next.id)) }, modifier = Modifier.focusRequester(play)) {
                     Text("${if (resuming) "Resume" else "Play"} ${epCode(next.seasonNumber, next.episodeNumber)}")
                 }
             }
@@ -102,7 +96,7 @@ fun SeriesScreen(id: Long) {
             val listState = rememberLazyListState()
             LaunchedEffect(season) {
                 val i = shown.indexOfFirst { it.id == next?.id }
-                if (i > 0) listState.scrollToItem(i)
+                if (i > 0 && !returning) listState.scrollToItem(i)
             }
             LazyRow(
                 state = listState,
@@ -112,6 +106,7 @@ fun SeriesScreen(id: Long) {
             ) {
                 items(shown, key = { it.id }) { e ->
                     WideCard(
+                        focusKey = "e${e.id}",
                         image = api.image(e.images.thumb ?: s.images.backdrop, 520),
                         title = "${e.episodeNumber ?: ""}. ${e.title}",
                         subtitle = e.durationSeconds?.let { clock(it) },

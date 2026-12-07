@@ -36,6 +36,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The server, once connected. */
     var api: SvalaApi? by mutableStateOf(null)
         private set
+
+    /** Loaded content for the signed-in profile. */
+    var catalog: Catalog? by mutableStateOf(null)
+        private set
+
+    /**
+     * The card that opened the screen on top, to focus again when coming back to it.
+     * Not state: read once by the card when it's composed again.
+     */
+    var focusKey: String? = null
     var user: User? by mutableStateOf(null)
         private set
     val stack = mutableStateListOf<Screen>(Screen.Loading)
@@ -67,6 +77,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             try {
                 user = a.me().user
+                catalog = Catalog(a)
                 reset(Screen.Home)
             } catch (e: ApiException) {
                 // Signed out elsewhere (or expired): pick a profile again.
@@ -124,6 +135,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             a.token = s.token
             store.saveToken(s.token)
             user = s.user
+            catalog = Catalog(a)
+            homeTab = 0
             reset(Screen.Home)
             null
         } catch (e: ApiException) {
@@ -140,6 +153,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             a.token = null
             store.saveToken(null)
             user = null
+            catalog = null
             reset(Screen.Profiles)
         }
     }

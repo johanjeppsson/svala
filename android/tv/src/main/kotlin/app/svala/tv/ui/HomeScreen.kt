@@ -17,10 +17,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -28,37 +25,37 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabRow
 import androidx.tv.material3.Text
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import app.svala.core.Item
 import app.svala.core.ItemKind
 import app.svala.core.Library
-import app.svala.core.LibraryKind
 import app.svala.core.Series
 import app.svala.core.SvalaApi
+import app.svala.tv.Catalog
 import app.svala.tv.Screen
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-
-private data class Shelf(val library: Library, val series: List<Series>, val movies: List<Item>)
-
-private data class HomeData(val cont: List<Item>, val next: List<Item>, val shelves: List<Shelf>)
 
 @Composable
 fun HomeScreen() {
     val app = LocalApp.current
     val api = app.api ?: return
-    var libraries by remember { mutableStateOf<List<Library>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(api) {
-        try {
-            libraries = api.libraries().items
-        } catch (e: Exception) {
-            error = e.message
-        }
-    }
-    val libs = libraries.orEmpty()
+    val catalog = app.catalog ?: return
+    // Fresh rows each time Home shows (progress changes after watching); cached ones show meanwhile.
+    LaunchedEffect(catalog) { catalog.refreshHome() }
+    val libs = catalog.libraries.orEmpty()
     // Home, each library, then the profile.
     val tabs = listOf("Home") + libs.map { it.name } + listOf(app.user?.name ?: "Profile")
     val selected = app.homeTab.coerceIn(0, tabs.lastIndex)
+    val homeTab = remember { FocusRequester() }
+    // Back from a library goes to Home first; from Home it leaves the app.
+    BackHandler(enabled = selected != 0) {
+        app.homeTab = 0
+        runCatching { homeTab.requestFocus() }
+    }
+    LaunchedEffect(Unit) { if (app.focusKey == null) runCatching { homeTab.requestFocus() } }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 48.dp, top = 24.dp, end = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -66,18 +63,22 @@ fun HomeScreen() {
             Spacer(Modifier.width(32.dp))
             TabRow(selectedTabIndex = selected) {
                 tabs.forEachIndexed { i, label ->
-                    Tab(selected = i == selected, onFocus = { app.homeTab = i }) {
+                    Tab(
+                        selected = i == selected,
+                        onFocus = { app.homeTab = i },
+                        modifier = if (i == 0) Modifier.focusRequester(homeTab) else Modifier,
+                    ) {
                         Text(label, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     }
                 }
             }
         }
-        error?.let { Text("Can't reach the server: $it", modifier = Modifier.padding(48.dp)) }
+        if (catalog.home == null) catalog.error?.let { Text("Can't reach the server: $it", modifier = Modifier.padding(48.dp)) }
         Box(Modifier.fillMaxSize()) {
             when {
-                libraries == null -> {}
-                selected == 0 -> HomeRows(api, libs)
-                selected <= libs.size -> LibraryGrid(api, libs[selected - 1])
+                catalog.libraries == null -> {}
+                selected == 0 -> HomeRows(api, catalog)
+                selected <= libs.size -> LibraryGrid(api, catalog, libs[selected - 1])
                 else -> ProfileTab()
             }
         }
@@ -85,40 +86,21 @@ fun HomeScreen() {
 }
 
 @Composable
-private fun HomeRows(api: SvalaApi, libs: List<Library>) {
+private fun HomeRows(api: SvalaApi, catalog: Catalog) {
     val app = LocalApp.current
-    var data by remember { mutableStateOf<HomeData?>(null) }
-    LaunchedEffect(api, libs) {
-        data = runCatching {
-            coroutineScope {
-                val cont = async { api.continueWatching().items }
-                val next = async { api.nextUp().items }
-                val shelves = libs.map { l ->
-                    async {
-                        Shelf(
-                            l,
-                            if (l.kind == LibraryKind.Movies) emptyList() else api.series(l.id, limit = 24).items,
-                            if (l.kind == LibraryKind.Tv) emptyList() else api.movies(l.id, limit = 24).items,
-                        )
-                    }
-                }
-                HomeData(cont.await(), next.await(), shelves.map { it.await() })
-            }
-        }.getOrNull()
-    }
-    val d = data ?: return
+    val d = catalog.home ?: return
     LazyColumn(
         contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 16.dp, bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        if (d.cont.isNotEmpty()) item { ItemRow("Continue watching", api, d.cont) { app.push(Screen.Player(it.id)) } }
-        if (d.next.isNotEmpty()) item { ItemRow("Next up", api, d.next) { app.push(Screen.Player(it.id)) } }
+        if (d.cont.isNotEmpty()) item(key = "cont") { ItemRow("Continue watching", "c", api, d.cont) { app.push(Screen.Player(it.id)) } }
+        if (d.next.isNotEmpty()) item(key = "next") { ItemRow("Next up", "n", api, d.next) { app.push(Screen.Player(it.id)) } }
         items(d.shelves.filter { it.series.isNotEmpty() || it.movies.isNotEmpty() }, key = { it.library.id }) { sh ->
             Column {
                 RowTitle(sh.library.name)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                    items(sh.series, key = { "s${it.id}" }) { s -> SeriesPoster(api, s) }
-                    items(sh.movies, key = { "m${it.id}" }) { m -> MoviePoster(api, m) }
+                    items(sh.series, key = { "s${it.id}" }) { s -> SeriesPoster(api, s, "h${sh.library.id}") }
+                    items(sh.movies, key = { "m${it.id}" }) { m -> MoviePoster(api, m, "h${sh.library.id}") }
                 }
             }
         }
@@ -134,7 +116,7 @@ private fun RowTitle(title: String) =
 
 /** Things to watch now: wide cards with progress. */
 @Composable
-private fun ItemRow(title: String, api: SvalaApi, items: List<Item>, onClick: (Item) -> Unit) {
+private fun ItemRow(title: String, row: String, api: SvalaApi, items: List<Item>, onClick: (Item) -> Unit) {
     Column {
         RowTitle(title)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
@@ -142,6 +124,7 @@ private fun ItemRow(title: String, api: SvalaApi, items: List<Item>, onClick: (I
                 val img = i.images.thumb ?: i.images.backdrop ?: i.seriesImages?.backdrop ?: i.seriesImages?.thumb
                 val left = i.durationSeconds?.let { d -> d - i.userData.positionSeconds }
                 WideCard(
+                    focusKey = "$row${i.id}",
                     image = api.image(img, 520),
                     title = if (i.kind == ItemKind.Episode) i.seriesTitle ?: i.title else i.title,
                     subtitle = listOfNotNull(
@@ -157,9 +140,10 @@ private fun ItemRow(title: String, api: SvalaApi, items: List<Item>, onClick: (I
 }
 
 @Composable
-private fun SeriesPoster(api: SvalaApi, s: Series) {
+private fun SeriesPoster(api: SvalaApi, s: Series, place: String) {
     val app = LocalApp.current
     PosterCard(
+        focusKey = "${place}s${s.id}",
         image = api.image(s.images.poster, 300),
         title = s.title,
         subtitle = listOfNotNull(
@@ -173,9 +157,10 @@ private fun SeriesPoster(api: SvalaApi, s: Series) {
 }
 
 @Composable
-private fun MoviePoster(api: SvalaApi, m: Item) {
+private fun MoviePoster(api: SvalaApi, m: Item, place: String) {
     val app = LocalApp.current
     PosterCard(
+        focusKey = "${place}m${m.id}",
         image = api.image(m.images.poster, 300),
         title = m.title,
         subtitle = listOfNotNull(m.year?.toString(), m.durationSeconds?.let { clock(it) }).joinToString(" · "),
@@ -186,33 +171,24 @@ private fun MoviePoster(api: SvalaApi, m: Item) {
 }
 
 @Composable
-private fun LibraryGrid(api: SvalaApi, lib: Library) {
-    var series by remember(lib.id) { mutableStateOf<List<Series>>(emptyList()) }
-    var movies by remember(lib.id) { mutableStateOf<List<Item>>(emptyList()) }
-    var loaded by remember(lib.id) { mutableStateOf(false) }
-    LaunchedEffect(lib.id) {
-        runCatching {
-            coroutineScope {
-                val s = async { if (lib.kind == LibraryKind.Movies) emptyList() else api.series(lib.id).items }
-                val m = async { if (lib.kind == LibraryKind.Tv) emptyList() else api.movies(lib.id).items }
-                series = s.await()
-                movies = m.await()
-            }
-        }
-        loaded = true
-    }
-    if (loaded && series.isEmpty() && movies.isEmpty()) {
+private fun LibraryGrid(api: SvalaApi, catalog: Catalog, lib: Library) {
+    LaunchedEffect(lib.id) { catalog.refreshLibrary(lib) }
+    val content = catalog.libraryContent[lib.id] ?: return
+    if (content.series.isEmpty() && content.movies.isEmpty()) {
         Text("Nothing in ${lib.name} yet.", color = Dim, modifier = Modifier.padding(48.dp))
         return
     }
+    // One scroll position per library, kept while visiting a series or playing.
+    val state = rememberSaveable(lib.id, saver = LazyGridState.Saver) { LazyGridState() }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
+        state = state,
         contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 24.dp, bottom = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        items(series, key = { "s${it.id}" }) { SeriesPoster(api, it) }
-        items(movies, key = { "m${it.id}" }) { MoviePoster(api, it) }
+        items(content.series, key = { "s${it.id}" }) { SeriesPoster(api, it, "l${lib.id}") }
+        items(content.movies, key = { "m${it.id}" }) { MoviePoster(api, it, "l${lib.id}") }
     }
 }
 

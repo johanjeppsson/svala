@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +70,7 @@ fun Progress(fraction: Float, modifier: Modifier = Modifier) {
 /** A 2:3 poster card with a title and subtitle below. */
 @Composable
 fun PosterCard(
+    focusKey: String,
     image: String?,
     title: String,
     subtitle: String?,
@@ -74,10 +79,13 @@ fun PosterCard(
     progress: Float? = null,
     watched: Boolean = false,
 ) {
+    val app = LocalApp.current
+    val requester = remember { FocusRequester() }
+    RestoreFocus(focusKey, requester)
     Column(Modifier.width(width)) {
         Card(
-            onClick = onClick,
-            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+            onClick = remember(onClick) { { app.focusKey = focusKey; onClick() } },
+            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).focusRequester(requester),
             shape = CardDefaults.shape(RoundedCornerShape(10.dp)),
             scale = CardDefaults.scale(focusedScale = 1.06f),
         ) {
@@ -94,6 +102,7 @@ fun PosterCard(
 /** A 16:9 card for episodes and things to continue. */
 @Composable
 fun WideCard(
+    focusKey: String,
     image: String?,
     title: String,
     subtitle: String?,
@@ -102,10 +111,13 @@ fun WideCard(
     progress: Float? = null,
     watched: Boolean = false,
 ) {
+    val app = LocalApp.current
+    val requester = remember { FocusRequester() }
+    RestoreFocus(focusKey, requester)
     Column(Modifier.width(width)) {
         Card(
-            onClick = onClick,
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+            onClick = remember(onClick) { { app.focusKey = focusKey; onClick() } },
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusRequester(requester),
             shape = CardDefaults.shape(RoundedCornerShape(10.dp)),
             scale = CardDefaults.scale(focusedScale = 1.05f),
         ) {
@@ -116,6 +128,18 @@ fun WideCard(
             }
         }
         Caption(title, subtitle)
+    }
+}
+
+/** Focuses [requester] if this is the card that was opened before coming back here. */
+@Composable
+fun RestoreFocus(key: String, requester: FocusRequester) {
+    val app = LocalApp.current
+    LaunchedEffect(Unit) {
+        if (app.focusKey == key) {
+            app.focusKey = null
+            runCatching { requester.requestFocus() }
+        }
     }
 }
 

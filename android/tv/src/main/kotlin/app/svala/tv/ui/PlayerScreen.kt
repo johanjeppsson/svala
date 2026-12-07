@@ -314,7 +314,6 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
                     Key.MediaPause -> player.pause()
                     Key.DirectionDown, Key.Menu -> { menu = true; overlay = true }
                     Key.DirectionUp -> { overlay = true; poke++ }
-                    Key.Back -> if (overlay) overlay = false else return@onPreviewKeyEvent false
                     else -> return@onPreviewKeyEvent false
                 }
                 true
