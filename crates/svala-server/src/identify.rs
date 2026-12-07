@@ -25,6 +25,8 @@ pub const ACCEPT: f64 = 0.8;
 pub const MARGIN: f64 = 0.08;
 /// Below this nothing is worth suggesting.
 pub const SUGGEST: f64 = 0.45;
+/// When a search finds a single result, it's accepted at this lower score.
+pub const ACCEPT_LONE: f64 = 0.7;
 
 /// Settings: TMDB API Read Access Token, and the language for titles and plots.
 pub const SETTING_TOKEN: &str = "tmdb_token";
@@ -50,8 +52,28 @@ pub fn normalize(s: &str) -> String {
     words.join(" ")
 }
 
-/// How alike two titles are, 0–1.
+/// Words that don't tell titles apart ("The Fire Within: A Requiem for …").
+const MINOR_WORDS: &[&str] = &["a", "an", "and", "the", "of", "in", "on", "to", "for"];
+
+/// How alike two titles are, 0–1. A title also matches the part before a subtitle
+/// ("Harbour 2" ~ "Harbour 2: Lost at Sea"), slightly discounted.
 pub fn similarity(a: &str, b: &str) -> f64 {
+    let main = |s: &str| {
+        s.split_once(':')
+            .or_else(|| s.split_once(" - "))
+            .map(|(m, _)| m.to_owned())
+    };
+    let mut best = similarity_whole(a, b);
+    if let Some(m) = main(b) {
+        best = best.max(0.95 * similarity_whole(a, &m));
+    }
+    if let Some(m) = main(a) {
+        best = best.max(0.95 * similarity_whole(&m, b));
+    }
+    best
+}
+
+fn similarity_whole(a: &str, b: &str) -> f64 {
     let (a, b) = (normalize(a), normalize(b));
     if a.is_empty() || b.is_empty() {
         return 0.0;
@@ -59,13 +81,34 @@ pub fn similarity(a: &str, b: &str) -> f64 {
     if a == b {
         return 1.0;
     }
-    let sorted = |s: &str| {
-        let mut w: Vec<&str> = s.split(' ').collect();
+    let words = |s: &str, all: bool| {
+        let mut w: Vec<&str> = s
+            .split(' ')
+            .filter(|w| all || !MINOR_WORDS.contains(w))
+            .collect();
         w.sort_unstable();
         w.join(" ")
     };
-    strsim::normalized_levenshtein(&a, &b)
-        .max(strsim::normalized_levenshtein(&sorted(&a), &sorted(&b)))
+    let mut sim = strsim::normalized_levenshtein(&a, &b).max(strsim::normalized_levenshtein(
+        &words(&a, true),
+        &words(&b, true),
+    ));
+    let (ca, cb) = (words(&a, false), words(&b, false));
+    if !ca.is_empty() && !cb.is_empty() {
+        sim = sim.max(strsim::normalized_levenshtein(&ca, &cb));
+    }
+    // Sequels: "Harbour 2" is not "Harbour 3", however alike the rest is.
+    let numbers = |s: &str| -> BTreeSet<String> {
+        s.split(' ')
+            .filter(|w| w.chars().all(|c| c.is_ascii_digit()))
+            .map(|w| w.trim_start_matches('0').to_owned())
+            .collect()
+    };
+    let (na, nb) = (numbers(&a), numbers(&b));
+    if !na.is_empty() && !nb.is_empty() && na != nb {
+        sim *= 0.6;
+    }
+    sim
 }
 
 /// Search queries to try, best first: the title, without punctuation, then with words dropped
@@ -102,11 +145,14 @@ pub fn structure_fit(episodes: &[(i64, i64)], seasons: &[tmdb::SeasonSummary]) -
     fits as f64 / relevant.len() as f64
 }
 
-fn year_adjust(local: Option<i64>, theirs: Option<i64>, exact: f64, near: f64, off: f64) -> f64 {
+/// `close[d]` when the years are `d` apart, `off` beyond that, nothing without a local year.
+fn year_adjust(local: Option<i64>, theirs: Option<i64>, close: &[f64], off: f64) -> f64 {
     match (local, theirs) {
-        (Some(a), Some(b)) if a == b => exact,
-        (Some(a), Some(b)) if (a - b).abs() == 1 => near,
-        (Some(_), _) => off,
+        (Some(a), Some(b)) => close
+            .get((a - b).unsigned_abs() as usize)
+            .copied()
+            .unwrap_or(off),
+        (Some(_), None) => off,
         (None, _) => 0.0,
     }
 }
@@ -136,7 +182,8 @@ pub fn decide(sorted: &[Candidate]) -> Decision {
         [] => Decision::NotFound,
         [best, rest @ ..] => {
             let margin = best.score - rest.first().map_or(0.0, |c| c.score);
-            if best.score >= ACCEPT && margin >= MARGIN {
+            let accept = if rest.is_empty() { ACCEPT_LONE } else { ACCEPT };
+            if best.score >= accept && margin >= MARGIN {
                 Decision::Match(best.tmdb_id, best.score)
             } else if best.score >= SUGGEST {
                 Decision::Review
@@ -193,19 +240,19 @@ pub async fn search_show(c: &Client, local: &LocalShow) -> tmdb::Result<Vec<Cand
     results.sort_by(|a, b| b.1.total_cmp(&a.1));
     results.truncate(10);
     let mut out = vec![];
-    for (i, (r, name, first)) in results.into_iter().enumerate() {
+    for (i, (r, mut name, first)) in results.into_iter().enumerate() {
         let year = tmdb::year(&r.first_air_date);
-        let structure = if i < 4 && name >= 0.4 {
-            c.tv(r.id)
-                .await
-                .map(|d| structure_fit(&local.episodes, &d.seasons))
-                .unwrap_or(0.0)
-        } else {
-            0.0
-        };
+        let mut structure = 0.0;
+        if i < 4
+            && name >= 0.4
+            && let Ok(d) = c.tv(r.id).await
+        {
+            structure = structure_fit(&local.episodes, &d.seasons);
+            name = best_alternative(name, &local.title, &d.alternative_titles);
+        }
         let score = 0.6 * name
             + 0.3 * structure
-            + year_adjust(local.year, year, 0.1, 0.03, -0.15)
+            + year_adjust(local.year, year, &[0.1, 0.03], -0.15)
             + if first { 0.05 } else { 0.0 };
         out.push(Candidate {
             tmdb_id: r.id,
@@ -243,29 +290,28 @@ pub async fn search_movie(c: &Client, local: &LocalMovie) -> tmdb::Result<Vec<Ca
     results.sort_by(|a, b| b.1.total_cmp(&a.1));
     results.truncate(10);
     let mut out = vec![];
-    for (i, (r, name, first)) in results.into_iter().enumerate() {
+    for (i, (r, mut name, first)) in results.into_iter().enumerate() {
         let year = tmdb::year(&r.release_date);
-        // Runtime tells remakes and same-named films apart; only worth a request for the best few.
-        let runtime = match local.duration_minutes {
-            Some(d) if i < 3 && name >= 0.6 => {
-                match c.movie(r.id).await.ok().and_then(|m| m.runtime) {
-                    Some(rt) if rt > 0 => {
-                        let diff = (rt as f64 - d).abs();
-                        if diff <= (d * 0.05).max(5.0) {
-                            0.1
-                        } else if diff > d * 0.2 {
-                            -0.1
-                        } else {
-                            0.0
-                        }
-                    }
-                    _ => 0.0,
+        // Details (other titles, runtime) are only worth a request for the best few. Runtime
+        // tells remakes and same-named films apart.
+        let mut runtime = 0.0;
+        if i < 3
+            && name >= 0.4
+            && let Ok(m) = c.movie(r.id).await
+        {
+            name = best_alternative(name, &local.title, &m.alternative_titles);
+            if let (Some(d), Some(rt)) = (local.duration_minutes, m.runtime.filter(|r| *r > 0)) {
+                let diff = (rt as f64 - d).abs();
+                if diff <= (d * 0.05).max(5.0) {
+                    runtime = 0.1;
+                } else if diff > d * 0.2 {
+                    runtime = -0.1;
                 }
             }
-            _ => 0.0,
-        };
-        let score = 0.65 * name
-            + year_adjust(local.year, year, 0.2, 0.1, -0.25)
+        }
+        // Festival premieres and wide releases are often a year or two apart.
+        let score = 0.7 * name
+            + year_adjust(local.year, year, &[0.2, 0.1, 0.0], -0.25)
             + runtime
             + if first { 0.05 } else { 0.0 };
         out.push(Candidate {
@@ -279,6 +325,15 @@ pub async fn search_movie(c: &Client, local: &LocalMovie) -> tmdb::Result<Vec<Ca
     }
     sort_candidates(&mut out);
     Ok(out)
+}
+
+/// The name similarity, raised if one of the other titles fits better (e.g. "Precinct 99" for
+/// "Precinct Ninety-Nine").
+fn best_alternative(name: f64, local: &str, alternatives: &tmdb::AlternativeTitles) -> f64 {
+    alternatives
+        .iter()
+        .map(|t| similarity(local, t))
+        .fold(name, f64::max)
 }
 
 /// A show's or movie's TMDB id from provider ids we already have (names, or NFO when enabled).
@@ -946,6 +1001,10 @@ mod tests {
         assert!(similarity("Harbour Watch Mediteranian", "Harbour Watch Mediterranean") > 0.85);
         assert!(similarity("Harbour Watch Mediteranian", "Harbour Watch Sailing Yacht") < 0.7);
         assert!(similarity("Severance", "Silo") < 0.5);
+        // Subtitles, small words, sequel numbers.
+        assert!(similarity("Lost Harbour 2", "Lost Harbour 2: Back at Sea") >= 0.95);
+        assert!(similarity("Lost Harbour 2", "Lost Harbour 3") < 0.6);
+        assert!(similarity("The Glow Requiem for Ada", "The Glow: A Requiem for Ada") >= 0.95);
     }
 
     #[test]
@@ -1016,7 +1075,13 @@ mod tests {
             Decision::Review,
             "too close"
         );
-        assert_eq!(decide(&[cand(1, 0.7)]), Decision::Review);
+        assert_eq!(
+            decide(&[cand(1, 0.75)]),
+            Decision::Match(1, 0.75),
+            "a lone result needs less"
+        );
+        assert_eq!(decide(&[cand(1, 0.75), cand(2, 0.4)]), Decision::Review);
+        assert_eq!(decide(&[cand(1, 0.6)]), Decision::Review);
         assert_eq!(decide(&[cand(1, 0.3)]), Decision::NotFound);
         assert_eq!(decide(&[]), Decision::NotFound);
     }

@@ -100,6 +100,24 @@ pub struct ExternalIds {
     pub tvdb_id: Option<i64>,
 }
 
+/// Other titles a show or movie is known by (`results` for shows, `titles` for movies).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct AlternativeTitles {
+    #[serde(default, alias = "results")]
+    pub titles: Vec<AlternativeTitle>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AlternativeTitle {
+    pub title: String,
+}
+
+impl AlternativeTitles {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.titles.iter().map(|t| t.title.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SeasonSummary {
     pub season_number: i64,
@@ -133,6 +151,8 @@ pub struct TvDetails {
     pub seasons: Vec<SeasonSummary>,
     #[serde(default)]
     pub external_ids: ExternalIds,
+    #[serde(default)]
+    pub alternative_titles: AlternativeTitles,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -183,6 +203,8 @@ pub struct MovieDetails {
     pub backdrop_path: Option<String>,
     #[serde(default)]
     pub imdb_id: Option<String>,
+    #[serde(default)]
+    pub alternative_titles: AlternativeTitles,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -287,7 +309,10 @@ impl Client {
     pub async fn tv(&self, id: i64) -> Result<TvDetails> {
         self.get(
             &format!("/tv/{id}"),
-            &[("append_to_response", "external_ids".into())],
+            &[(
+                "append_to_response",
+                "external_ids,alternative_titles".into(),
+            )],
         )
         .await
     }
@@ -297,7 +322,11 @@ impl Client {
     }
 
     pub async fn movie(&self, id: i64) -> Result<MovieDetails> {
-        self.get(&format!("/movie/{id}"), &[]).await
+        self.get(
+            &format!("/movie/{id}"),
+            &[("append_to_response", "alternative_titles".into())],
+        )
+        .await
     }
 
     /// Looks up by another provider's id: `source` is `imdb_id` or `tvdb_id`.
