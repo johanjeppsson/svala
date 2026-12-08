@@ -1,0 +1,121 @@
+package app.svala.tv.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Button
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Tab
+import androidx.tv.material3.TabRow
+import androidx.tv.material3.Text
+import app.svala.tv.Screen
+
+/** A series: what to watch next, seasons and episodes. */
+@Composable
+fun SeriesScreen(id: Long) {
+    val app = LocalApp.current
+    val api = app.api ?: return
+    val catalog = app.catalog ?: return
+    // Coming back from the player: focus the episode that was played, not Play.
+    val returning = remember { app.focusKey != null }
+    LaunchedEffect(id) { catalog.refreshSeries(id) }
+    val content = catalog.series[id]
+    if (content == null) {
+        catalog.error?.let { Text("Can't load the series: $it", modifier = Modifier.padding(48.dp)) }
+        return
+    }
+    val s = content.series
+    val episodes = content.episodes
+    // Resume what's in progress, else the first unwatched episode.
+    val next = episodes.firstOrNull { it.userData.positionSeconds > 0 && !it.userData.played }
+        ?: episodes.firstOrNull { !it.userData.played }
+        ?: episodes.firstOrNull()
+    val seasons = episodes.map { it.seasonNumber ?: 0 }.distinct()
+    var season by rememberSaveable { mutableLongStateOf(next?.seasonNumber ?: seasons.firstOrNull() ?: 0) }
+    val play = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (!returning && next != null) runCatching { play.requestFocus() } }
+    RestoreFocus("play", play)
+
+    Box(Modifier.fillMaxSize()) {
+        Art(api.image(s.images.backdrop, 1280), "", Modifier.fillMaxSize())
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(0f to Color(0x990D0F14), 0.45f to Color(0xE60D0F14), 1f to Background),
+            ),
+        )
+        Column(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(s.title, style = MaterialTheme.typography.displaySmall)
+            Text(
+                listOfNotNull(s.year?.toString(), "${s.episodeCount} episodes", if (s.playedEpisodeCount > 0) "${s.playedEpisodeCount} watched" else null)
+                    .joinToString(" · "),
+                color = Dim,
+            )
+            s.overview?.let {
+                Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(760.dp), color = Color(0xFFD5DBE5))
+            }
+            if (next != null) {
+                val resuming = next.userData.positionSeconds > 0 && !next.userData.played
+                Button(onClick = { app.focusKey = "play"; app.push(Screen.Player(next.id)) }, modifier = Modifier.focusRequester(play)) {
+                    Text("${if (resuming) "Resume" else "Play"} ${epCode(next.seasonNumber, next.episodeNumber)}")
+                }
+            }
+            if (seasons.size > 1) {
+                TabRow(selectedTabIndex = seasons.indexOf(season).coerceAtLeast(0)) {
+                    seasons.forEach { n ->
+                        Tab(selected = n == season, onFocus = { season = n }) {
+                            Text(if (n == 0L) "Specials" else "Season $n", modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+                        }
+                    }
+                }
+            }
+            val shown = episodes.filter { (it.seasonNumber ?: 0) == season }
+            val listState = rememberLazyListState()
+            LaunchedEffect(season) {
+                val i = shown.indexOfFirst { it.id == next?.id }
+                if (i > 0 && !returning) listState.scrollToItem(i)
+            }
+            LazyRow(
+                state = listState,
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                contentPadding = PaddingValues(end = 48.dp, top = 8.dp, bottom = 24.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(shown, key = { it.id }) { e ->
+                    WideCard(
+                        focusKey = "e${e.id}",
+                        image = api.image(e.images.thumb ?: s.images.backdrop, 520),
+                        title = e.episodeName()?.let { n -> e.episodeNumber?.let { "$it. $n" } ?: n } ?: "Episode ${e.episodeNumber ?: ""}",
+                        subtitle = e.durationSeconds?.let { clock(it) },
+                        progress = e.durationSeconds?.let { (e.userData.positionSeconds / it).toFloat() },
+                        watched = e.userData.played,
+                        onClick = { app.push(Screen.Player(e.id)) },
+                    )
+                }
+            }
+        }
+    }
+}

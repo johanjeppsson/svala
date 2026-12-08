@@ -1,0 +1,192 @@
+// Types of the Svala HTTP API (see docs/openapi.json). JSON field names are snake_case; the
+// `Json` in Api.kt maps them. Unknown fields are ignored so older apps keep working.
+package app.svala.core
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Page<T>(val items: List<T>, val total: Long)
+
+@Serializable
+data class ServerInfo(val name: String, val version: String, val apiVersion: String, val setupRequired: Boolean)
+
+@Serializable
+enum class LockKind {
+    @SerialName("none") None,
+    @SerialName("pin") Pin,
+    @SerialName("pattern") Pattern,
+}
+
+@Serializable
+enum class Direction {
+    @SerialName("up") Up,
+    @SerialName("down") Down,
+    @SerialName("left") Left,
+    @SerialName("right") Right,
+}
+
+@Serializable
+data class Profile(
+    val id: Long,
+    val name: String,
+    val avatarColor: String,
+    val lock: LockKind,
+    val hasPassword: Boolean,
+)
+
+/** Proof of the right to use a profile. */
+@Serializable
+sealed interface Secret {
+    @Serializable @SerialName("pin")
+    data class Pin(val value: String) : Secret
+
+    @Serializable @SerialName("pattern")
+    data class Pattern(val value: List<Direction>) : Secret
+}
+
+@Serializable
+data class SignInRequest(val userId: Long, val secret: Secret? = null, val deviceName: String? = null)
+
+@Serializable
+data class User(val id: Long, val name: String, val avatarColor: String, val role: String)
+
+@Serializable
+data class Session(val token: String, val user: User, val expiresAt: String)
+
+@Serializable
+data class Me(val user: User)
+
+@Serializable
+enum class LibraryKind {
+    @SerialName("tv") Tv,
+    @SerialName("movies") Movies,
+    @SerialName("mixed") Mixed,
+}
+
+@Serializable
+data class Library(val id: Long, val name: String, val kind: LibraryKind, val itemCount: Long)
+
+/** Artwork URLs (server-relative). Append `&width=` for a smaller copy. */
+@Serializable
+data class Images(
+    val poster: String? = null,
+    val backdrop: String? = null,
+    val logo: String? = null,
+    val banner: String? = null,
+    val thumb: String? = null,
+)
+
+@Serializable
+data class Series(
+    val id: Long,
+    val title: String,
+    val year: Long? = null,
+    val overview: String? = null,
+    val episodeCount: Long,
+    val playedEpisodeCount: Long,
+    val images: Images,
+)
+
+@Serializable
+enum class ItemKind {
+    @SerialName("movie") Movie,
+    @SerialName("episode") Episode,
+}
+
+@Serializable
+data class VideoInfo(val codec: String, val width: Int, val height: Int, val bitDepth: Int)
+
+@Serializable
+data class UserItemData(val positionSeconds: Double, val played: Boolean, val playCount: Long)
+
+@Serializable
+data class Item(
+    val id: Long,
+    val kind: ItemKind,
+    val title: String,
+    val year: Long? = null,
+    val overview: String? = null,
+    val durationSeconds: Double? = null,
+    val seriesId: Long? = null,
+    val seriesTitle: String? = null,
+    val seasonNumber: Long? = null,
+    val episodeNumber: Long? = null,
+    val video: VideoInfo? = null,
+    val probeError: String? = null,
+    val userData: UserItemData,
+    val images: Images,
+    val seriesImages: Images? = null,
+)
+
+/** What this device can play; the server decides how to deliver media from it. */
+@Serializable
+data class ClientCapabilities(
+    val name: String,
+    val containers: List<String>,
+    val videoCodecs: List<String>,
+    val audioCodecs: List<String>,
+    val audioTrackSwitching: Boolean,
+)
+
+@Serializable
+data class PlaybackPlanRequest(val capabilities: ClientCapabilities, val audioStreamIndex: Int? = null)
+
+@Serializable
+enum class PlaybackMode {
+    @SerialName("direct_play") DirectPlay,
+    @SerialName("remux") Remux,
+    @SerialName("audio_transcode") AudioTranscode,
+    @SerialName("full_transcode") FullTranscode,
+}
+
+@Serializable
+enum class SeekMethod {
+    /** Seek within `url` as usual. */
+    @SerialName("native") Native,
+    /** Load `url` again with `start_seconds` set: the stream is produced on the fly. */
+    @SerialName("restart") Restart,
+}
+
+@Serializable
+data class AudioStream(
+    val index: Int,
+    val codec: String,
+    val channels: Int,
+    val language: String? = null,
+    val label: String,
+    val default: Boolean,
+    val selected: Boolean,
+)
+
+@Serializable
+data class SubtitleTrack(
+    val id: String,
+    val codec: String,
+    val language: String? = null,
+    val label: String,
+    val forced: Boolean,
+    val default: Boolean,
+    val url: String? = null,
+    val unavailableReason: String? = null,
+)
+
+@Serializable
+data class PlaybackPlan(
+    val itemId: Long,
+    val mode: PlaybackMode,
+    val summary: String,
+    val reasons: List<String>,
+    val url: String,
+    val seekMethod: SeekMethod,
+    val durationSeconds: Double? = null,
+    val audioStreams: List<AudioStream>,
+    val subtitles: List<SubtitleTrack>,
+)
+
+@Serializable
+data class ProgressRequest(val positionSeconds: Double)
+
+/** An API error (RFC 9457 problem details). */
+@Serializable
+data class Problem(val status: Int, val code: String, val title: String, val detail: String)

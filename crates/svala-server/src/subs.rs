@@ -301,3 +301,74 @@ pub async fn run_worker(store: Arc<SubStore>, pool: SqlitePool, limits: Limits) 
         }
     }
 }
+
+/// Shifts a WebVTT document for a stream that starts `start` seconds into the file: cues that
+/// ended before it are dropped, the rest move earlier by `start` (clamped at zero).
+pub fn shift_vtt(vtt: &str, start: f64) -> String {
+    if start <= 0.0 {
+        return vtt.to_owned();
+    }
+    fn parse(t: &str) -> Option<f64> {
+        let mut parts: Vec<&str> = t.trim().split(':').collect();
+        let secs: f64 = parts.pop()?.replace(',', ".").parse().ok()?;
+        let mut total = secs;
+        for (mult, p) in [60.0, 3600.0].iter().zip(parts.iter().rev()) {
+            total += mult * p.parse::<f64>().ok()?;
+        }
+        Some(total)
+    }
+    fn fmt(t: f64) -> String {
+        let ms = (t.max(0.0) * 1000.0).round() as u64;
+        format!(
+            "{:02}:{:02}:{:02}.{:03}",
+            ms / 3_600_000,
+            ms / 60_000 % 60,
+            ms / 1000 % 60,
+            ms % 1000
+        )
+    }
+    let text = vtt.replace("\r\n", "\n");
+    let mut out: Vec<String> = vec![];
+    for block in text.split("\n\n") {
+        let Some(timing) = block.lines().position(|l| l.contains("-->")) else {
+            out.push(block.to_owned()); // header, NOTE, STYLE
+            continue;
+        };
+        let lines: Vec<&str> = block.lines().collect();
+        let (a, rest) = lines[timing].split_once("-->").unwrap_or_default();
+        let mut rest = rest.trim().splitn(2, ' ');
+        let (b, settings) = (rest.next().unwrap_or(""), rest.next());
+        let (Some(from), Some(to)) = (parse(a), parse(b)) else {
+            out.push(block.to_owned());
+            continue;
+        };
+        if to <= start {
+            continue;
+        }
+        let mut cue: Vec<String> = lines[..timing].iter().map(|l| l.to_string()).collect();
+        let mut line = format!("{} --> {}", fmt(from - start), fmt(to - start));
+        if let Some(st) = settings {
+            line.push(' ');
+            line.push_str(st);
+        }
+        cue.push(line);
+        cue.extend(lines[timing + 1..].iter().map(|l| l.to_string()));
+        out.push(cue.join("\n"));
+    }
+    out.join("\n\n")
+}
+
+#[cfg(test)]
+mod shift_tests {
+    use super::shift_vtt;
+
+    #[test]
+    fn cues_move_with_the_stream_start() {
+        let vtt = "WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.000\nGone\n\n2\n00:01:05.500 --> 00:01:07.000 line:90%\nKept\n\n01:00.000 --> 01:10.000\nStraddles";
+        assert_eq!(
+            shift_vtt(vtt, 62.0),
+            "WEBVTT\n\n2\n00:00:03.500 --> 00:00:05.000 line:90%\nKept\n\n00:00:00.000 --> 00:00:08.000\nStraddles"
+        );
+        assert_eq!(shift_vtt(vtt, 0.0), vtt);
+    }
+}
