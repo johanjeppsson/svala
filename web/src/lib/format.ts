@@ -37,3 +37,10 @@ export function episodeName(i: { title: string; series_title?: string | null }):
   const t = i.title.trim();
   return !t || t.toLowerCase() === (i.series_title ?? '').trim().toLowerCase() ? null : t;
 }
+
+/** "Comedy · Family · ★ 7.4": genres (the first few) and the TMDB rating, or '' if neither. */
+export function genresAndRating(x: { genres: string[]; rating?: number | null }, max = 3): string {
+  const parts = x.genres.slice(0, max);
+  if (x.rating) parts.push(`★ ${x.rating.toFixed(1)}`);
+  return parts.join(' · ');
+}

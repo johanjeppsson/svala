@@ -289,6 +289,9 @@ pub struct ShowRow {
     pub episodes: i64,
     /// Episodes the caller has played.
     pub played_episodes: i64,
+    /// From the metadata provider: genres (JSON array) and user rating (0–10).
+    pub genres: Option<String>,
+    pub rating: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -317,6 +320,9 @@ pub struct ItemRow {
     pub part: Option<i64>,
     /// The part to play after this one.
     pub next_part: Option<i64>,
+    /// From the metadata provider: genres (JSON array) and user rating (0–10).
+    pub genres: Option<String>,
+    pub rating: Option<f64>,
 }
 
 impl ItemRow {
@@ -340,7 +346,7 @@ impl ItemRow {
 
 macro_rules! item_cols {
     () => {
-        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error, library_id, (SELECT title FROM shows WHERE shows.id = items.show_id) AS series_title, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.item_id = items.id) AS images, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = items.show_id AND images.season IS NULL) AS series_images, version_of, part_of, part, (SELECT p.id FROM items p WHERE p.part_of = COALESCE(items.part_of, items.id) AND p.part > items.part ORDER BY p.part LIMIT 1) AS next_part"
+        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error, library_id, (SELECT title FROM shows WHERE shows.id = items.show_id) AS series_title, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.item_id = items.id) AS images, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = items.show_id AND images.season IS NULL) AS series_images, version_of, part_of, part, (SELECT p.id FROM items p WHERE p.part_of = COALESCE(items.part_of, items.id) AND p.part > items.part ORDER BY p.part LIMIT 1) AS next_part, json_extract(items.meta, '$.genres') AS genres, json_extract(items.meta, '$.rating') AS rating"
     };
 }
 pub(crate) use item_cols;
@@ -366,7 +372,8 @@ macro_rules! show_cols {
          (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = s.id AND images.season IS NULL) AS images,
          (SELECT COUNT(*) FROM items i WHERE i.show_id = s.id AND i.version_of IS NULL AND i.part_of IS NULL) AS episodes,
          (SELECT COUNT(*) FROM items i JOIN user_item_state u ON u.item_id = i.id AND u.user_id = ? AND u.played
-          WHERE i.show_id = s.id AND i.version_of IS NULL AND i.part_of IS NULL) AS played_episodes"
+          WHERE i.show_id = s.id AND i.version_of IS NULL AND i.part_of IS NULL) AS played_episodes,
+         json_extract(s.meta, '$.genres') AS genres, json_extract(s.meta, '$.rating') AS rating"
     };
 }
 

@@ -251,6 +251,10 @@ async fn identifies_from_ids_and_names() {
     assert_eq!(show["title"], "Test Show");
     assert_eq!(show["overview"], "A show used in tests.");
     assert_eq!(
+        (&show["genres"], &show["rating"]),
+        (&json!(["Drama"]), &json!(7.9))
+    );
+    assert_eq!(
         show["provider_ids"],
         json!({"tmdb": "100", "imdb": "tt0000100", "tvdb": "111111"})
     );
@@ -284,6 +288,10 @@ async fn identifies_from_ids_and_names() {
         (Some("Some Film"), Some(2001))
     );
     assert_eq!(film["provider_ids"]["tmdb"], "300");
+    assert_eq!(
+        (&film["genres"], &film["rating"]),
+        (&json!(["Comedy"]), &json!(6.1))
+    );
     let m = json_call(
         &app,
         "GET",

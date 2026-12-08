@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.OutlinedButton
 import app.svala.core.Item
+import app.svala.core.genresAndRating
 import app.svala.core.SvalaApi
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
@@ -98,7 +99,12 @@ fun SeriesScreen(id: Long) {
         Column(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(s.title, style = MaterialTheme.typography.displaySmall)
             Text(
-                listOfNotNull(s.year?.toString(), "${s.episodeCount} episodes", if (s.playedEpisodeCount > 0) "${s.playedEpisodeCount} watched" else null)
+                listOfNotNull(
+                    s.year?.toString(),
+                    genresAndRating(s.genres, s.rating).ifEmpty { null },
+                    "${s.episodeCount} episodes",
+                    if (s.playedEpisodeCount > 0) "${s.playedEpisodeCount} watched" else null,
+                )
                     .joinToString(" · "),
                 color = Dim,
             )
