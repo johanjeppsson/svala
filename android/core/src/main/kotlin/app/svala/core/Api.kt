@@ -84,6 +84,11 @@ class SvalaApi(
     suspend fun reportProgress(itemId: Long, positionSeconds: Double) =
         sendNoContent("PUT", "me/items/$itemId/progress", ProgressRequest(positionSeconds))
     suspend fun markPlayed(itemId: Long) = sendNoContent("PUT", "me/items/$itemId/played")
+    suspend fun markUnplayed(itemId: Long) = sendNoContent("DELETE", "me/items/$itemId/played")
+    suspend fun markSeriesPlayed(seriesId: Long) = sendNoContent("PUT", "me/series/$seriesId/played")
+    suspend fun markSeriesUnplayed(seriesId: Long) = sendNoContent("DELETE", "me/series/$seriesId/played")
+    /** Hide from Continue watching and Next up until it's played again. */
+    suspend fun hide(itemId: Long) = sendNoContent("PUT", "me/items/$itemId/hidden")
 
     // ---- plumbing
 

@@ -32,8 +32,8 @@ Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
 | A page per library (posters) | ✅ | ✅ | TV: as tabs on Home |
 | Search within a library | ❌ | ❌ | the API supports `q` |
 | Series page with seasons | ✅ | ✅ | |
-| Mark watched / unwatched | ✅ | ❌ | |
-| Remove from Continue watching | ❌ | ❌ | |
+| Mark watched / unwatched | ✅ | 🟡 | TV: "Mark as watched" from the long-press menu in Continue watching and Next up |
+| Remove from Continue watching / Next up | ✅ | ✅ | server rows say `can_hide`; web: ✕ on the card (with Undo), TV: long-press OK. Comes back when played again |
 | Going back keeps your place | 🟡 | ✅ | web: browser history, lists reload |
 | **Playing** | | | |
 | Resume or start over | ✅ | ✅ | |

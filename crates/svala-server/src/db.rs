@@ -203,6 +203,10 @@ CREATE INDEX items_show_listed ON items(show_id, season, episode) WHERE version_
 -- Movies in title order, for movie lists.
 CREATE INDEX items_movies_listed ON items(title COLLATE NOCASE) WHERE kind = 'movie' AND version_of IS NULL AND part_of IS NULL;
 "#,
+    // 12: hidden from Continue watching and Next up by the user, until it's played again.
+    r#"
+ALTER TABLE user_item_state ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {

@@ -189,6 +189,8 @@ impl utoipa::Modify for SecuritySchemes {
         system::browse_directory,
         watch::report_progress,
         watch::mark_played,
+        watch::hide_item,
+        watch::unhide_item,
         watch::mark_unplayed,
         watch::mark_series_played,
         watch::mark_series_unplayed,
@@ -322,6 +324,10 @@ pub fn router(state: AppState) -> axum::Router {
         .route(
             "/me/items/{id}/played",
             put(watch::mark_played).delete(watch::mark_unplayed),
+        )
+        .route(
+            "/me/items/{id}/hidden",
+            put(watch::hide_item).delete(watch::unhide_item),
         )
         .route(
             "/me/series/{id}/played",

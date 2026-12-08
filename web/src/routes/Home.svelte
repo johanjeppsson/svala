@@ -4,6 +4,7 @@
   import SeriesCard from '../components/SeriesCard.svelte';
   import { api, client, errorMessage, type S } from '../lib/api/client';
   import { libraries } from '../lib/libraries.svelte';
+  import { toast } from '../lib/toast.svelte';
 
   // The server decides the rows; every client shows the same ones.
   let home = $state<S['Home'] | null>(null);
@@ -17,6 +18,27 @@
       error = errorMessage(x);
     }
   }
+  // Hidden at once; the server is told in the background, and Undo puts it back.
+  async function hide(row: S['HomeRow'], item: S['Item']) {
+    const params = { params: { path: { id: item.id } } };
+    const at = row.entries.findIndex((e) => 'item' in e && e.item.id === item.id);
+    if (at < 0) return;
+    const entry = row.entries.splice(at, 1)[0]!;
+    try {
+      await api(() => client.PUT('/api/v1/me/items/{id}/hidden', params));
+      toast(`Removed from ${row.title}`, 'ok', {
+        label: 'Undo',
+        run: async () => {
+          row.entries.splice(at, 0, entry);
+          await api(() => client.DELETE('/api/v1/me/items/{id}/hidden', params)).catch((x) => toast(errorMessage(x), 'error'));
+        },
+      });
+    } catch (x) {
+      row.entries.splice(at, 0, entry);
+      toast(errorMessage(x), 'error');
+    }
+  }
+
   $effect(() => {
     void libraries.list; // reload when libraries change
     load();
@@ -25,7 +47,7 @@
 
 <div class="page">
   {#if error}<div class="empty">{error}</div>{/if}
-  {#each home?.rows ?? [] as row (row.id)}
+  {#each (home?.rows ?? []).filter((r) => r.entries.length) as row (row.id)}
     <h3 class="section">
       {#if row.library_id != null}<a class="plain" href="/library/{row.library_id}">{row.title} ›</a>{:else}{row.title}{/if}
     </h3>
@@ -36,7 +58,7 @@
         {:else if row.style === 'poster'}
           <MovieCard movie={e.item} />
         {:else}
-          <ItemCard item={e.item} />
+          <ItemCard item={e.item} onhide={row.can_hide ? () => hide(row, e.item) : undefined} hideLabel="Remove from {row.title}" />
         {/if}
       {/each}
     </div>

@@ -26,6 +26,14 @@ class Catalog(private val api: SvalaApi) {
         private set
     var home by mutableStateOf<Home?>(null)
         private set
+
+    /** Takes an item out of a Home row at once, before the server is asked to. */
+    fun dropFromHome(rowId: String, itemId: Long) {
+        val h = home ?: return
+        home = h.copy(rows = h.rows.map { r ->
+            if (r.id == rowId) r.copy(entries = r.entries.filter { it.item?.id != itemId }) else r
+        }.filter { it.entries.isNotEmpty() })
+    }
     var error by mutableStateOf<String?>(null)
         private set
     val libraryContent = mutableStateMapOf<Long, LibraryContent>()

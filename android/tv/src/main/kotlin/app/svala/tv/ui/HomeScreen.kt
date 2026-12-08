@@ -31,6 +31,18 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.viewModelScope
+import androidx.tv.material3.Button
+import androidx.tv.material3.OutlinedButton
+import app.svala.core.HomeRow
+import kotlinx.coroutines.launch
 import app.svala.core.HomeRowStyle
 import app.svala.core.Item
 import app.svala.core.ItemKind
@@ -91,6 +103,18 @@ fun HomeScreen() {
 private fun HomeRows(api: SvalaApi, catalog: Catalog) {
     val app = LocalApp.current
     val d = catalog.home ?: return
+    // Long-press on something in a row that allows it: what to do with it.
+    var menu by remember { mutableStateOf<Pair<HomeRow, Item>?>(null) }
+    menu?.let { (row, item) ->
+        ItemMenu(row, item, onDismiss = { menu = null }) { action ->
+            menu = null
+            catalog.dropFromHome(row.id, item.id)
+            app.viewModelScope.launch {
+                runCatching { action(api) }
+                catalog.refreshHome()
+            }
+        }
+    }
     LazyColumn(
         contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 16.dp, bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp),
@@ -107,7 +131,10 @@ private fun HomeRows(api: SvalaApi, catalog: Catalog) {
                             series != null -> SeriesPoster(api, series, row.id)
                             item == null -> {}
                             row.style == HomeRowStyle.Poster -> MoviePoster(api, item, row.id)
-                            else -> WideItem(api, item, row.id) { app.push(Screen.Player(item.id)) }
+                            else -> WideItem(
+                                api, item, row.id,
+                                onLongClick = if (row.canHide) ({ menu = row to item }) else null,
+                            ) { app.push(Screen.Player(item.id)) }
                         }
                     }
                 }
@@ -125,7 +152,7 @@ private fun RowTitle(title: String) =
 
 /** Something to play now: a wide card with progress. */
 @Composable
-private fun WideItem(api: SvalaApi, i: Item, place: String, onClick: () -> Unit) {
+private fun WideItem(api: SvalaApi, i: Item, place: String, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val img = i.images.thumb ?: i.images.backdrop ?: i.seriesImages?.backdrop ?: i.seriesImages?.thumb
     val left = i.durationSeconds?.let { d -> d - i.userData.positionSeconds }
     WideCard(
@@ -138,7 +165,33 @@ private fun WideItem(api: SvalaApi, i: Item, place: String, onClick: () -> Unit)
         ).joinToString(" · "),
         progress = i.durationSeconds?.let { (i.userData.positionSeconds / it).toFloat() },
         onClick = onClick,
+        onLongClick = onLongClick,
     )
+}
+
+/** Actions for an item in a Home row: the same ones the web app offers. */
+@Composable
+private fun ItemMenu(row: HomeRow, item: Item, onDismiss: () -> Unit, run: (suspend (SvalaApi) -> Unit) -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.background(Panel, RoundedCornerShape(Tokens.radius.dp)).padding(28.dp).width(420.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                if (item.kind == ItemKind.Episode) item.seriesTitle ?: item.title else item.title,
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Button(onClick = { run { it.hide(item.id) } }, modifier = Modifier.fillMaxWidth().focusRequester(first)) {
+                Text("Remove from ${row.title}")
+            }
+            Button(onClick = { run { it.markPlayed(item.id) } }, modifier = Modifier.fillMaxWidth()) {
+                Text("Mark as watched")
+            }
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+        }
+    }
 }
 
 @Composable

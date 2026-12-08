@@ -439,3 +439,73 @@ async fn versions_are_listed_once_and_parts_play_as_one() {
         3
     );
 }
+
+#[tokio::test]
+async fn hidden_items_leave_continue_watching_and_next_up_until_played_again() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    more_episodes(&env).await;
+    let app = app(&env, false).await;
+    let sid = json_call(&app, "GET", "/api/v1/series", None).await["items"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let eps = json_call(&app, "GET", &format!("/api/v1/series/{sid}/episodes"), None).await;
+    let id = |n: usize| eps["items"][n]["id"].as_i64().unwrap();
+    let (e1, e2) = (id(0), id(1));
+
+    // Started e2; finished e1 (so e2 would be next up, but it's in progress: continue watching).
+    progress(&app, e1, 4.9).await;
+    progress(&app, e2, 2.0).await;
+    let cont = json_call(&app, "GET", "/api/v1/me/continue-watching", None).await;
+    assert_eq!(cont["total"], 1);
+    let home = json_call(&app, "GET", "/api/v1/me/home", None).await;
+    assert_eq!(home["rows"][0]["id"], "continue_watching");
+    assert_eq!(home["rows"][0]["can_hide"], true);
+
+    let (status, _) = call(&app, "PUT", &format!("/api/v1/me/items/{e2}/hidden"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let cont = json_call(&app, "GET", "/api/v1/me/continue-watching", None).await;
+    assert_eq!(cont["total"], 0);
+    // The resume point is kept, and it isn't offered as next up either.
+    let item = json_call(&app, "GET", &format!("/api/v1/items/{e2}"), None).await;
+    assert_eq!(item["user_data"]["position_seconds"], 2.0);
+    assert_eq!(
+        json_call(&app, "GET", "/api/v1/me/next-up", None).await["total"],
+        0
+    );
+
+    // Undo, then hide again and play: back either way.
+    call(
+        &app,
+        "DELETE",
+        &format!("/api/v1/me/items/{e2}/hidden"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        json_call(&app, "GET", "/api/v1/me/continue-watching", None).await["total"],
+        1
+    );
+    call(&app, "PUT", &format!("/api/v1/me/items/{e2}/hidden"), None).await;
+    progress(&app, e2, 3.0).await;
+    assert_eq!(
+        json_call(&app, "GET", "/api/v1/me/continue-watching", None).await["total"],
+        1
+    );
+
+    // Next up: finish e2; e3 is next. Hiding it removes it until another episode is played.
+    progress(&app, e2, 4.9).await;
+    let next = json_call(&app, "GET", "/api/v1/me/next-up", None).await;
+    assert_eq!(next["total"], 1);
+    let e3 = next["items"][0]["id"].as_i64().unwrap();
+    call(&app, "PUT", &format!("/api/v1/me/items/{e3}/hidden"), None).await;
+    assert_eq!(
+        json_call(&app, "GET", "/api/v1/me/next-up", None).await["total"],
+        0
+    );
+
+    let (status, _) = call(&app, "PUT", "/api/v1/me/items/999999/hidden", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

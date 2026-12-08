@@ -40,6 +40,8 @@ pub struct HomeRow {
     pub library_id: Option<i64>,
     /// How the entries are best shown: wide stills for things to resume, posters to browse.
     pub style: HomeRowStyle,
+    /// Entries can be hidden from this row (`hideItem`), e.g. something you won't finish.
+    pub can_hide: bool,
     pub entries: Vec<HomeEntry>,
 }
 
@@ -108,6 +110,7 @@ pub async fn get_home(
         title: "Continue watching".into(),
         library_id: None,
         style: HomeRowStyle::Wide,
+        can_hide: true,
         entries: items(&s, &me, &cont).await?,
     });
     let (next, _) = watch::next_up(&s.pool, access, &page).await?;
@@ -117,6 +120,7 @@ pub async fn get_home(
         title: "Next up".into(),
         library_id: None,
         style: HomeRowStyle::Wide,
+        can_hide: true,
         entries: items(&s, &me, &next).await?,
     });
 
@@ -136,6 +140,7 @@ pub async fn get_home(
             title: lib.name,
             library_id: Some(lib.id),
             style: HomeRowStyle::Poster,
+            can_hide: false,
             entries,
         });
     }
