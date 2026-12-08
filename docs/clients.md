@@ -30,11 +30,11 @@ Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
 | **Browsing** | | | |
 | Home rows (Continue watching, Next up, a row per library) | ✅ | ✅ | from `GET /me/home`: the server picks and orders the rows |
 | A page per library (posters) | ✅ | ✅ | TV: as tabs on Home |
-| Search within a library | ❌ | ❌ | the API supports `q` |
+| Search within a library | ✅ | ❌ | web: the filter box in the top bar; the API supports `q` |
 | Series page with seasons | ✅ | ✅ | |
 | Mark watched / unwatched | ✅ | ✅ | TV: long-press an episode or a Home card; "Mark all watched" on the series page |
 | Remove from Continue watching / Next up | ✅ | ✅ | server rows say `can_hide`; web: ✕ on the card (with Undo), TV: long-press OK. Comes back when played again |
-| Going back keeps your place | 🟡 | ✅ | web: browser history, lists reload |
+| Going back keeps your place | ✅ | ✅ | both show the last copy at once (same scroll position) and refresh it in the background |
 | **Playing** | | | |
 | Resume or start over | ✅ | ✅ | |
 | Progress reporting | ✅ | ✅ | |

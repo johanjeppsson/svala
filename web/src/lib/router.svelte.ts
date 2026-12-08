@@ -6,9 +6,39 @@ function sync() {
   route.search = location.search;
 }
 
+// Scroll positions per history entry, so Back returns to where you were. Pages show cached
+// content at once (see cache.ts), so the position can usually be restored on the next frame.
+history.scrollRestoration = 'manual';
+const positions = new Map<string, number>();
+const newKey = () => Math.random().toString(36).slice(2);
+let key: string = history.state?.key ?? newKey();
+history.replaceState({ ...history.state, key }, '');
+
+let saving = false;
+addEventListener('scroll', () => {
+  if (saving) return;
+  saving = true;
+  requestAnimationFrame(() => {
+    positions.set(key, scrollY);
+    saving = false;
+  });
+});
+
+/** Scrolls to `y` once the page is tall enough (content may still be rendering), for up to ~1 s. */
+function restore(y: number) {
+  let frames = 0;
+  const step = () => {
+    if (document.documentElement.scrollHeight - innerHeight >= y || ++frames > 60) scrollTo(0, y);
+    else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 export function navigate(to: string, replace = false) {
   if (to === location.pathname + location.search) return;
-  history[replace ? 'replaceState' : 'pushState'](null, '', to);
+  positions.set(key, scrollY);
+  if (!replace) key = newKey();
+  history[replace ? 'replaceState' : 'pushState']({ key }, '', to);
   sync();
   window.scrollTo(0, 0);
 }
@@ -27,7 +57,11 @@ export function match(pattern: string, path = route.path): Record<string, string
   return params;
 }
 
-addEventListener('popstate', sync);
+addEventListener('popstate', (e) => {
+  key = e.state?.key ?? newKey();
+  sync();
+  restore(positions.get(key) ?? 0);
+});
 document.addEventListener('click', (e) => {
   const a = (e.target as Element).closest?.('a');
   if (!a || a.target || a.hasAttribute('download') || e.defaultPrevented || e.button !== 0) return;

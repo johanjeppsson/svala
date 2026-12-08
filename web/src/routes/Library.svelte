@@ -1,25 +1,31 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import MovieCard from '../components/MovieCard.svelte';
   import SeriesCard from '../components/SeriesCard.svelte';
   import { all, api, client, errorMessage, type S } from '../lib/api/client';
   import { ui } from '../lib/ui.svelte';
+  import { cached, remember } from '../lib/cache';
 
   let { id }: { id: number } = $props();
 
-  let library = $state<S['Library'] | null>(null);
-  let series = $state<S['Series'][]>([]);
-  let movies = $state<S['Item'][]>([]);
-  let loaded = $state(false);
+  type Content = [S['Library'], S['Series'][], S['Item'][]];
+  // Shown at once from the last visit, then refreshed.
+  // The page is recreated for each id (see App.svelte), so reading it once is right.
+  const last = cached<Content>(`library:${untrack(() => id)}`);
+  let library = $state<S['Library'] | null>(last?.[0] ?? null);
+  let series = $state<S['Series'][]>(last?.[1] ?? []);
+  let movies = $state<S['Item'][]>(last?.[2] ?? []);
+  let loaded = $state(!!last);
   let error = $state('');
 
   async function load() {
     try {
       const q = (offset: number) => ({ params: { query: { library_id: id, offset, limit: 500 } } });
-      [library, series, movies] = await Promise.all([
+      [library, series, movies] = remember<Content>(`library:${id}`, await Promise.all([
         api(() => client.GET('/api/v1/libraries/{id}', { params: { path: { id } } })),
         all((offset) => client.GET('/api/v1/series', q(offset))),
         all((offset) => client.GET('/api/v1/movies', q(offset))),
-      ]);
+      ]));
     } catch (x) {
       error = errorMessage(x);
     }
