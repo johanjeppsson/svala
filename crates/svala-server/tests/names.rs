@@ -173,7 +173,7 @@ async fn mixed_libraries_hold_series_and_movies() {
             ("Beta Film".to_owned(), Some(2006)),
             ("Boxed Film".to_owned(), Some(2010)),
             ("Loose Film".to_owned(), None),
-            ("Parted Film".to_owned(), None),
+            // Its two parts are one film.
             ("Parted Film".to_owned(), None),
         ]
     );

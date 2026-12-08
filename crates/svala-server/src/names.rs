@@ -121,6 +121,31 @@ pub fn episode_title(stem: &str) -> Option<String> {
     (t.chars().filter(|c| c.is_alphabetic()).count() >= 2).then(|| t.to_owned())
 }
 
+static PART: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)[ ._-]*(?:cd|part|pt|disc|disk)[ ._-]*(\d{1,2})$").unwrap());
+
+/// A file stem ending in a part marker (`Film.cd1`, `Film - Part 2`, `Film disc1`): the stem
+/// without it, and the part number.
+pub fn part(stem: &str) -> Option<(String, i64)> {
+    let c = PART.captures(stem)?;
+    let n = c[1].parse().ok()?;
+    let rest = &stem[..c.get(0)?.start()];
+    (!rest.is_empty()).then(|| (rest.to_owned(), n))
+}
+
+static SEGMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d{1,3}([a-d])(?:$|[^a-z0-9])").unwrap()
+});
+
+/// The segment letter of a split episode (`S03E04a`, `S03E04b`): two short stories that share an
+/// episode number but are different episodes.
+pub fn segment(stem: &str) -> Option<char> {
+    SEGMENT
+        .captures(stem)
+        .and_then(|c| c[1].chars().next())
+        .map(|c| c.to_ascii_lowercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +207,22 @@ mod tests {
             Some("777")
         );
         assert!(ids("Plain (2020)").is_empty());
+    }
+
+    #[test]
+    fn parts_and_segments() {
+        assert_eq!(
+            part("Some.Film.2009.cd1"),
+            Some(("Some.Film.2009".into(), 1))
+        );
+        assert_eq!(part("Some Film - Part 2"), Some(("Some Film".into(), 2)));
+        assert_eq!(part("Some_Film_disc_3"), Some(("Some_Film".into(), 3)));
+        assert_eq!(part("Some Film 2"), None);
+        assert_eq!(part("cd1"), None);
+        assert_eq!(segment("Show.S03E04a.Title.1080p"), Some('a'));
+        assert_eq!(segment("Show.S03E04B.Title"), Some('b'));
+        assert_eq!(segment("Show.S03E04.Title"), None);
+        assert_eq!(segment("Show.S03E04.and.More"), None);
     }
 
     #[test]

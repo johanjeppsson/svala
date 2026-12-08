@@ -5673,7 +5673,8 @@
           "file_name",
           "size_bytes",
           "user_data",
-          "images"
+          "images",
+          "versions"
         ],
         "properties": {
           "container": {
@@ -5711,11 +5712,27 @@
           "kind": {
             "$ref": "#/components/schemas/ItemKind"
           },
+          "next_part_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The part to play when this one ends."
+          },
           "overview": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "part": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For a title split over several files (`cd1`, `cd2`): which part this is, from 1. Lists\nshow the first part only."
           },
           "probe_error": {
             "type": [
@@ -5777,6 +5794,13 @@
             "$ref": "#/components/schemas/UserItemData",
             "description": "The signed-in user's watch state."
           },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemVersion"
+            },
+            "description": "Every version of this title (other cuts, qualities or copies, listed once as the best of\nthem), this one included, when there is more than one. Watch state is shared between\nthem. Only filled in by `getItem`; empty in lists."
+          },
           "video": {
             "oneOf": [
               {
@@ -5822,6 +5846,29 @@
             "type": "integer",
             "format": "int64",
             "description": "Total number of matching items (across all pages)."
+          }
+        }
+      },
+      "ItemVersion": {
+        "type": "object",
+        "description": "One version of a title, to choose which file to play.",
+        "required": [
+          "id",
+          "label",
+          "file_name"
+        ],
+        "properties": {
+          "file_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Item id to play."
+          },
+          "label": {
+            "type": "string",
+            "description": "Short description for a picker, e.g. `1080p HEVC · 4.2 GB`."
           }
         }
       },

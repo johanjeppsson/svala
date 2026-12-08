@@ -18,5 +18,6 @@ pub mod status;
 pub mod stream;
 pub mod subs;
 pub mod tmdb;
+pub mod versions;
 pub mod watch;
 pub mod web;

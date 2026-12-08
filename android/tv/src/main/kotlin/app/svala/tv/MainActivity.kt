@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +50,7 @@ class MainActivity : ComponentActivity() {
                         Screen.Profiles -> ProfilesScreen()
                         Screen.Home -> HomeScreen()
                         is Screen.Series -> SeriesScreen(s.id)
-                        is Screen.Player -> PlayerScreen(s.itemId)
+                        is Screen.Player -> key(s.itemId) { PlayerScreen(s.itemId) }
                     } }
                 }
             }

@@ -42,6 +42,8 @@ Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
 | Audio track choice | ✅ | ✅ | |
 | Subtitles | ✅ | 🟡 | TV: no "extracting subtitles…" status for embedded tracks yet |
 | Play next episode at the end | ❌ | ❌ | |
+| A film split over files (cd1, cd2) plays as one | ✅ | ✅ | the server lists the first part; `next_part_id` says what comes next |
+| Choose between versions of a title | ✅ | ❌ | the server lists each title once, as its best version; `getItem` returns `versions` |
 | Shows how it's played (direct / converted) | ✅ | ✅ | |
 | Episodes without a real title show no name (not the series name twice) | ✅ | ✅ | |
 | **Your account** | | | |

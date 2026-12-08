@@ -6,6 +6,7 @@
   import { epCode, episodeName, fmtTime, videoLabel } from '../lib/format';
   import IdentifyDialog from '../components/IdentifyDialog.svelte';
   import { isAdmin } from '../lib/session.svelte';
+  import { navigate } from '../lib/router.svelte';
 
   let { id }: { id: number } = $props();
 
@@ -147,7 +148,11 @@
           onpause={() => {
             if (!video!.ended) report(true);
           }}
-          onended={() => report(true, plan?.duration_seconds ?? position())}
+          onended={() => {
+            report(true, plan?.duration_seconds ?? position());
+            // A film split over several files plays on into the next part.
+            if (item?.next_part_id) navigate(`/play/${item.next_part_id}`, true);
+          }}
         ></video>
         {#if plan.seek_method === 'restart'}
           <div class="scrub">
@@ -173,7 +178,7 @@
         {/if}
         <h2 class="title">
           {#if item.series_title}<a href="/series/{item.series_id}">{item.series_title}</a> · {epCode(item)}{#if episodeName(item)}
-              · {episodeName(item)}{/if}{:else}{item.title}{/if}
+              · {episodeName(item)}{/if}{:else}{item.title}{#if item.part}<span class="dim"> · Part {item.part}</span>{/if}{/if}
           {#if item.kind === 'movie' && isAdmin()}
             <button class="ghost small" type="button" onclick={() => (identifying = true)}>Identify…</button>
           {/if}
@@ -200,6 +205,14 @@
             {#each plan.reasons as r, i (i)}<li>{r}</li>{/each}
           </ul>
         </div>
+        {#if item.versions.length > 1}
+          <label class="field"
+            >Version
+            <select onchange={(e) => navigate(`/play/${e.currentTarget.value}`, true)}>
+              {#each item.versions as v (v.id)}<option value={v.id} selected={v.id === item.id} title={v.file_name}>{v.label}</option>{/each}
+            </select>
+          </label>
+        {/if}
         <label class="field"
           >Audio
           <select
