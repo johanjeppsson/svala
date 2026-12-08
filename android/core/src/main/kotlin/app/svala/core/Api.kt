@@ -75,6 +75,7 @@ class SvalaApi(
     suspend fun seriesById(id: Long): Series = get("series/$id")
     suspend fun episodes(seriesId: Long): Page<Item> = get("series/$seriesId/episodes", "limit" to "500")
     suspend fun item(id: Long): Item = get("items/$id")
+    suspend fun home(limit: Int = 24): Home = get("me/home", "limit" to "$limit")
     suspend fun continueWatching(): Page<Item> = get("me/continue-watching", "limit" to "20")
     suspend fun nextUp(): Page<Item> = get("me/next-up", "limit" to "20")
 

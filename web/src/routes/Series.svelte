@@ -5,7 +5,7 @@
   import { isAdmin } from '../lib/session.svelte';
   import { sized } from '../lib/images';
   import { all, api, client, errorMessage, type S } from '../lib/api/client';
-  import { fmtTime, videoLabel } from '../lib/format';
+  import { episodeName, fmtTime, videoLabel } from '../lib/format';
 
   let { id }: { id: number } = $props();
   let show = $state<S['Series'] | null>(null);
@@ -73,7 +73,7 @@
               <span class="thumb"><Art url={e.images.thumb} title="" ratio="16 / 9" width={128} /></span>
             {/if}
             <span class="n dim">{e.episode_number != null ? `E${String(e.episode_number).padStart(2, '0')}` : ''}</span>
-            <span class="title">{e.title}</span>
+            <span class="title">{episodeName(e) ?? `Episode ${e.episode_number ?? ""}`}</span>
             <span class="meta dim small">
               {#if e.user_data.position_seconds > 0}<span class="resume">{fmtTime(e.user_data.position_seconds)} in · </span>{/if}
               {e.probe_error ? '⚠ could not be analysed' : `${videoLabel(e.video)} · ${fmtTime(e.duration_seconds)}`}

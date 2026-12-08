@@ -184,6 +184,32 @@ data class PlaybackPlan(
     val subtitles: List<SubtitleTrack>,
 )
 
+/** The home screen's rows, in order, as the server decides them. */
+@Serializable
+data class Home(val rows: List<HomeRow>)
+
+@Serializable
+enum class HomeRowStyle {
+    /** 16:9 images with progress: things to play directly. */
+    @SerialName("wide") Wide,
+    /** 2:3 posters: things to browse. */
+    @SerialName("poster") Poster,
+}
+
+@Serializable
+data class HomeRow(
+    /** Stable key, e.g. `continue_watching` or `library-3`. */
+    val id: String,
+    val title: String,
+    val libraryId: Long? = null,
+    val style: HomeRowStyle,
+    val entries: List<HomeEntry>,
+)
+
+/** A movie or episode to play, or a series to open: exactly one is set. */
+@Serializable
+data class HomeEntry(val item: Item? = null, val series: Series? = null)
+
 @Serializable
 data class ProgressRequest(val positionSeconds: Double)
 

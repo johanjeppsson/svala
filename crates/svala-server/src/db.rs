@@ -182,6 +182,11 @@ CREATE INDEX items_match ON items(match_status);
     r#"
 ALTER TABLE libraries ADD COLUMN metadata_language TEXT;
 "#,
+    // 10: series artwork is looked up by show for every listed series and episode; without this
+    // each lookup scanned the whole images table.
+    r#"
+CREATE INDEX images_show ON images(show_id, season);
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {

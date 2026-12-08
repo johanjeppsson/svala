@@ -61,4 +61,18 @@ class ApiTest {
             assertTrue(e.message!!.contains("Wrong PIN"))
         }
     }
+
+    @Test fun homeEntriesAreSeriesOrItems() = runTest {
+        server.enqueue(MockResponse.Builder().body(
+            """{"rows":[{"id":"library-2","kind":"library","title":"Kids","library_id":2,"style":"poster","entries":[
+               {"series":{"id":5,"title":"A Show","episode_count":3,"played_episode_count":0,"images":{}}},
+               {"item":{"id":9,"kind":"movie","title":"A Film","user_data":{"position_seconds":0,"played":false,"play_count":0},"images":{}}}]}]}""",
+        ).build())
+        val row = api("t").home().rows.single()
+        assertEquals(HomeRowStyle.Poster, row.style)
+        assertEquals(2L, row.libraryId)
+        assertEquals(5L, row.entries[0].series?.id)
+        assertEquals(9L, row.entries[1].item?.id)
+        assertEquals("/api/v1/me/home?limit=24", server.takeRequest().target)
+    }
 }

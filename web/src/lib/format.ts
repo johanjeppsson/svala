@@ -31,3 +31,9 @@ export function until(rfc3339: string) {
   if (s < 3600) return `${Math.round(s / 60)} min`;
   return `${Math.round(s / 3600)} h`;
 }
+
+/** An episode's own name, or null when it only repeats the series name (no real title known). */
+export function episodeName(i: { title: string; series_title?: string | null }): string | null {
+  const t = i.title.trim();
+  return !t || t.toLowerCase() === (i.series_title ?? '').trim().toLowerCase() ? null : t;
+}

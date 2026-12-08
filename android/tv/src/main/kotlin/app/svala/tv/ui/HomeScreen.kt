@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import app.svala.core.HomeRowStyle
 import app.svala.core.Item
 import app.svala.core.ItemKind
 import app.svala.core.Library
@@ -94,18 +95,25 @@ private fun HomeRows(api: SvalaApi, catalog: Catalog) {
         contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 16.dp, bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        if (d.cont.isNotEmpty()) item(key = "cont") { ItemRow("Continue watching", "c", api, d.cont) { app.push(Screen.Player(it.id)) } }
-        if (d.next.isNotEmpty()) item(key = "next") { ItemRow("Next up", "n", api, d.next) { app.push(Screen.Player(it.id)) } }
-        items(d.shelves.filter { it.series.isNotEmpty() || it.movies.isNotEmpty() }, key = { it.library.id }) { sh ->
+        // The server decides the rows; every client shows the same ones.
+        items(d.rows, key = { it.id }) { row ->
             Column {
-                RowTitle(sh.library.name)
+                RowTitle(row.title)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                    items(sh.series, key = { "s${it.id}" }) { s -> SeriesPoster(api, s, "h${sh.library.id}") }
-                    items(sh.movies, key = { "m${it.id}" }) { m -> MoviePoster(api, m, "h${sh.library.id}") }
+                    items(row.entries, key = { e -> e.series?.let { "s${it.id}" } ?: "i${e.item?.id}" }) { e ->
+                        val series = e.series
+                        val item = e.item
+                        when {
+                            series != null -> SeriesPoster(api, series, row.id)
+                            item == null -> {}
+                            row.style == HomeRowStyle.Poster -> MoviePoster(api, item, row.id)
+                            else -> WideItem(api, item, row.id) { app.push(Screen.Player(item.id)) }
+                        }
+                    }
                 }
             }
         }
-        if (d.shelves.all { it.series.isEmpty() && it.movies.isEmpty() } && d.cont.isEmpty()) {
+        if (d.rows.isEmpty()) {
             item { Text("Nothing here yet. Add a library in the web app under Admin → Libraries.", color = Dim) }
         }
     }
@@ -115,29 +123,22 @@ private fun HomeRows(api: SvalaApi, catalog: Catalog) {
 private fun RowTitle(title: String) =
     Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 6.dp))
 
-/** Things to watch now: wide cards with progress. */
+/** Something to play now: a wide card with progress. */
 @Composable
-private fun ItemRow(title: String, row: String, api: SvalaApi, items: List<Item>, onClick: (Item) -> Unit) {
-    Column {
-        RowTitle(title)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-            items(items, key = { it.id }) { i ->
-                val img = i.images.thumb ?: i.images.backdrop ?: i.seriesImages?.backdrop ?: i.seriesImages?.thumb
-                val left = i.durationSeconds?.let { d -> d - i.userData.positionSeconds }
-                WideCard(
-                    focusKey = "$row${i.id}",
-                    image = api.image(img, 520),
-                    title = if (i.kind == ItemKind.Episode) i.seriesTitle ?: i.title else i.title,
-                    subtitle = listOfNotNull(
-                        if (i.kind == ItemKind.Episode) listOfNotNull(epCode(i.seasonNumber, i.episodeNumber), i.episodeName()).joinToString(" · ") else i.year?.toString(),
-                        if (i.userData.positionSeconds > 0 && left != null) "${clock(left)} left" else null,
-                    ).joinToString(" · "),
-                    progress = i.durationSeconds?.let { (i.userData.positionSeconds / it).toFloat() },
-                    onClick = { onClick(i) },
-                )
-            }
-        }
-    }
+private fun WideItem(api: SvalaApi, i: Item, place: String, onClick: () -> Unit) {
+    val img = i.images.thumb ?: i.images.backdrop ?: i.seriesImages?.backdrop ?: i.seriesImages?.thumb
+    val left = i.durationSeconds?.let { d -> d - i.userData.positionSeconds }
+    WideCard(
+        focusKey = "$place${i.id}",
+        image = api.image(img, 520),
+        title = if (i.kind == ItemKind.Episode) i.seriesTitle ?: i.title else i.title,
+        subtitle = listOfNotNull(
+            if (i.kind == ItemKind.Episode) listOfNotNull(epCode(i.seasonNumber, i.episodeNumber), i.episodeName()).joinToString(" · ") else i.year?.toString(),
+            if (i.userData.positionSeconds > 0 && left != null) "${clock(left)} left" else null,
+        ).joinToString(" · "),
+        progress = i.durationSeconds?.let { (i.userData.positionSeconds / it).toFloat() },
+        onClick = onClick,
+    )
 }
 
 @Composable

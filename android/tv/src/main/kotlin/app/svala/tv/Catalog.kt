@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.svala.core.Home
 import app.svala.core.Item
 import app.svala.core.Library
 import app.svala.core.LibraryKind
@@ -11,10 +12,6 @@ import app.svala.core.Series
 import app.svala.core.SvalaApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-
-data class Shelf(val library: Library, val series: List<Series>, val movies: List<Item>)
-
-data class HomeData(val cont: List<Item>, val next: List<Item>, val shelves: List<Shelf>)
 
 data class LibraryContent(val series: List<Series>, val movies: List<Item>)
 
@@ -27,7 +24,7 @@ data class SeriesContent(val series: Series, val episodes: List<Item>)
 class Catalog(private val api: SvalaApi) {
     var libraries by mutableStateOf<List<Library>?>(null)
         private set
-    var home by mutableStateOf<HomeData?>(null)
+    var home by mutableStateOf<Home?>(null)
         private set
     var error by mutableStateOf<String?>(null)
         private set
@@ -35,21 +32,11 @@ class Catalog(private val api: SvalaApi) {
     val series = mutableStateMapOf<Long, SeriesContent>()
 
     suspend fun refreshHome() = attempt {
-        val libs = api.libraries().items
-        libraries = libs
-        home = coroutineScope {
-            val cont = async { api.continueWatching().items }
-            val next = async { api.nextUp().items }
-            val shelves = libs.map { l ->
-                async {
-                    Shelf(
-                        l,
-                        if (l.kind == LibraryKind.Movies) emptyList() else api.series(l.id, limit = 24).items,
-                        if (l.kind == LibraryKind.Tv) emptyList() else api.movies(l.id, limit = 24).items,
-                    )
-                }
-            }
-            HomeData(cont.await(), next.await(), shelves.map { it.await() })
+        coroutineScope {
+            val libs = async { api.libraries().items }
+            val h = async { api.home() }
+            libraries = libs.await()
+            home = h.await()
         }
     }
 

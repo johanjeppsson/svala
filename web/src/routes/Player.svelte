@@ -3,7 +3,7 @@
   import { onDestroy } from 'svelte';
   import { api, client, errorMessage, type S } from '../lib/api/client';
   import { CAPS } from '../lib/caps';
-  import { epCode, fmtTime, videoLabel } from '../lib/format';
+  import { epCode, episodeName, fmtTime, videoLabel } from '../lib/format';
   import IdentifyDialog from '../components/IdentifyDialog.svelte';
   import { isAdmin } from '../lib/session.svelte';
 
@@ -172,8 +172,8 @@
           </div>
         {/if}
         <h2 class="title">
-          {#if item.series_title}<a href="/series/{item.series_id}">{item.series_title}</a> · {epCode(item)} ·{/if}
-          {item.title}
+          {#if item.series_title}<a href="/series/{item.series_id}">{item.series_title}</a> · {epCode(item)}{#if episodeName(item)}
+              · {episodeName(item)}{/if}{:else}{item.title}{/if}
           {#if item.kind === 'movie' && isAdmin()}
             <button class="ghost small" type="button" onclick={() => (identifying = true)}>Identify…</button>
           {/if}

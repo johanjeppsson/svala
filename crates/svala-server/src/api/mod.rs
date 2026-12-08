@@ -6,6 +6,7 @@ pub mod auth;
 pub mod dashboard;
 pub mod devices;
 pub mod error;
+pub mod home;
 pub mod identify;
 pub mod images;
 pub mod jobs;
@@ -193,6 +194,7 @@ impl utoipa::Modify for SecuritySchemes {
         watch::mark_series_unplayed,
         watch::continue_watching,
         watch::next_up,
+        home::get_home,
         library::list_series,
         library::get_series,
         library::list_episodes,
@@ -315,6 +317,7 @@ pub fn router(state: AppState) -> axum::Router {
         .route("/system/jobs/{id}/cancel", post(jobs::cancel_job))
         .route("/system/background-tasks", get(jobs::background_tasks))
         .route("/system/directories", get(system::browse_directory))
+        .route("/me/home", get(home::get_home))
         .route("/me/items/{id}/progress", put(watch::report_progress))
         .route(
             "/me/items/{id}/played",
