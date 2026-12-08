@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -79,14 +80,27 @@ class Catalog(
         )
     }
 
-    suspend fun refreshSeries(id: Long) = attempt {
-        series[id] = SeriesContent(api.seriesById(id), api.episodes(id).items)
+    /** Why a series couldn't be loaded, per series, so another screen's failure never shows there. */
+    val seriesError = mutableStateMapOf<Long, String>()
+
+    suspend fun refreshSeries(id: Long) {
+        try {
+            series[id] = SeriesContent(api.seriesById(id), api.episodes(id).items)
+            seriesError.remove(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            seriesError[id] = e.message ?: e.javaClass.simpleName
+        }
     }
 
     private suspend fun attempt(f: suspend () -> Unit) {
         try {
             f()
             error = null
+        } catch (e: CancellationException) {
+            // Leaving a screen cancels its loading; that is not an error to show.
+            throw e
         } catch (e: Exception) {
             error = e.message ?: e.javaClass.simpleName
         }

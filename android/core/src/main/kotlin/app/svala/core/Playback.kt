@@ -18,6 +18,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -145,6 +146,8 @@ class Playback(
                 try {
                     plan = api.playbackPlan(item.id, PlaybackPlanRequest(capabilities, index))
                     load(at)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     error = e.message
                 }
