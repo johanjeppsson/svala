@@ -12,8 +12,10 @@ import app.svala.core.SvalaApi
 import app.svala.core.Tokens
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
-import app.svala.tv.AppViewModel
+import app.svala.core.AppViewModel
 import coil3.ImageLoader
+import coil3.disk.DiskCache
+import okio.Path.Companion.toOkioPath
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -61,10 +63,14 @@ fun rememberImageLoader(api: SvalaApi?): ImageLoader {
     return remember(api) {
         ImageLoader.Builder(context)
             .components { add(OkHttpNetworkFetcherFactory(callFactory = { api?.http ?: SvalaApi.defaultHttp })) }
+            // Artwork is kept on disk (the server marks it immutable), so the next start shows
+            // posters at once instead of downloading them again.
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("artwork").toOkioPath())
+                    .maxSizeBytes(250L * 1024 * 1024)
+                    .build()
+            }
             .build()
     }
 }
-
-/** Absolute URL of a server image at about this many pixels wide. */
-fun SvalaApi.image(url: String?, width: Int): String? =
-    url?.let { resolve(it + (if ('?' in it) "&" else "?") + "width=$width") }

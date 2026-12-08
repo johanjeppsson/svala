@@ -1,5 +1,7 @@
 package app.svala.tv.ui
 
+import app.svala.core.image
+
 import androidx.compose.foundation.layout.Arrangement
 import app.svala.core.Tokens
 import androidx.compose.foundation.background
@@ -188,23 +190,6 @@ fun Avatar(name: String, color: String, size: Dp) {
         )
     }
 }
-
-/** "1:02:03" or "2:03". */
-fun clock(seconds: Double): String {
-    val s = seconds.toLong().coerceAtLeast(0)
-    val h = s / 3600
-    val m = s % 3600 / 60
-    val sec = s % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
-}
-
-/** "S1:E2" */
-fun epCode(season: Long?, episode: Long?): String =
-    if (season != null && episode != null) "S$season:E$episode" else ""
-
-/** An episode's own name, or null when it only repeats the series name (no real title known). */
-fun app.svala.core.Item.episodeName(): String? =
-    title.takeUnless { it.isBlank() || it.equals(seriesTitle, ignoreCase = true) }
 
 /** A small menu of actions for something (long-press OK on a card). The first is focused. */
 @Composable

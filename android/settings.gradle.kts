@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "svala-android"
-include(":core", ":tv")
+include(":core", ":tv", ":phone")

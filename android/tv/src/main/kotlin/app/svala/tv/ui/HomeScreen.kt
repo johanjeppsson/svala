@@ -1,5 +1,17 @@
 package app.svala.tv.ui
 
+import app.svala.core.image
+import app.svala.core.watchedFraction
+import app.svala.core.caption
+import app.svala.core.posterCaption
+import app.svala.core.cardTitle
+import app.svala.core.cardCaption
+import app.svala.core.wideImage
+
+import app.svala.core.clock
+import app.svala.core.epCode
+import app.svala.core.episodeName
+
 import app.svala.core.Tokens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,8 +56,8 @@ import app.svala.core.ItemKind
 import app.svala.core.Library
 import app.svala.core.Series
 import app.svala.core.SvalaApi
-import app.svala.tv.Catalog
-import app.svala.tv.Screen
+import app.svala.core.Catalog
+import app.svala.core.Screen
 
 @Composable
 fun HomeScreen() {
@@ -148,17 +160,12 @@ private fun RowTitle(title: String) =
 /** Something to play now: a wide card with progress. */
 @Composable
 private fun WideItem(api: SvalaApi, i: Item, place: String, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    val img = i.images.thumb ?: i.images.backdrop ?: i.seriesImages?.backdrop ?: i.seriesImages?.thumb
-    val left = i.durationSeconds?.let { d -> d - i.userData.positionSeconds }
     WideCard(
         focusKey = "$place${i.id}",
-        image = api.image(img, 520),
-        title = if (i.kind == ItemKind.Episode) i.seriesTitle ?: i.title else i.title,
-        subtitle = listOfNotNull(
-            if (i.kind == ItemKind.Episode) listOfNotNull(epCode(i.seasonNumber, i.episodeNumber), i.episodeName()).joinToString(" · ") else i.year?.toString(),
-            if (i.userData.positionSeconds > 0 && left != null) "${clock(left)} left" else null,
-        ).joinToString(" · "),
-        progress = i.durationSeconds?.let { (i.userData.positionSeconds / it).toFloat() },
+        image = api.image(i.wideImage, 520),
+        title = i.cardTitle(),
+        subtitle = i.cardCaption(),
+        progress = i.watchedFraction,
         onClick = onClick,
         onLongClick = onLongClick,
     )
@@ -183,11 +190,7 @@ private fun SeriesPoster(api: SvalaApi, s: Series, place: String) {
         focusKey = "${place}s${s.id}",
         image = api.image(s.images.poster, 300),
         title = s.title,
-        subtitle = listOfNotNull(
-            s.year?.toString(),
-            if (s.playedEpisodeCount > 0) "${s.playedEpisodeCount}/${s.episodeCount} watched"
-            else if (s.episodeCount == 1L) "1 episode" else "${s.episodeCount} episodes",
-        ).joinToString(" · "),
+        subtitle = s.caption(),
         watched = s.episodeCount > 0 && s.playedEpisodeCount == s.episodeCount,
         onClick = { app.push(Screen.Series(s.id)) },
     )
@@ -200,8 +203,8 @@ private fun MoviePoster(api: SvalaApi, m: Item, place: String) {
         focusKey = "${place}m${m.id}",
         image = api.image(m.images.poster, 300),
         title = m.title,
-        subtitle = listOfNotNull(m.year?.toString(), m.durationSeconds?.let { clock(it) }).joinToString(" · "),
-        progress = m.durationSeconds?.let { (m.userData.positionSeconds / it).toFloat() },
+        subtitle = m.posterCaption(),
+        progress = m.watchedFraction,
         watched = m.userData.played,
         onClick = { app.push(Screen.Player(m.id)) },
     )

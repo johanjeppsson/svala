@@ -1,6 +1,7 @@
 package app.svala.tv
 
 import android.os.Bundle
+import app.svala.core.Screen
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -26,7 +27,7 @@ import app.svala.tv.ui.rememberImageLoader
 import androidx.tv.material3.Text
 
 class MainActivity : ComponentActivity() {
-    private val vm: AppViewModel by viewModels()
+    private val vm: TvViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +45,10 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(keys) {
                         (seen - keys.toSet()).forEach { holder.removeState(it); seen -= it }
                     }
+                    // Tells Android when the first useful screen is up ("Fully drawn" in the log),
+                    // so start-up time can be measured on a real device.
+                    val ready = vm.screen.let { it == Screen.Home && vm.catalog?.home != null || it == Screen.Profiles || it == Screen.Connect }
+                    LaunchedEffect(ready) { if (ready) reportFullyDrawn() }
                     holder.SaveableStateProvider(keys.last()) { when (val s = vm.screen) {
                         Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Svala") }
                         Screen.Connect -> ConnectScreen()

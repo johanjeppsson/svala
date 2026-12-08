@@ -1,5 +1,14 @@
 package app.svala.tv.ui
 
+import app.svala.core.image
+import app.svala.core.upNext
+import app.svala.core.watchedFraction
+import app.svala.core.episodeLabel
+
+import app.svala.core.clock
+import app.svala.core.epCode
+import app.svala.core.episodeName
+
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +51,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabRow
 import androidx.tv.material3.Text
-import app.svala.tv.Screen
+import app.svala.core.Screen
 
 /** A series: what to watch next, seasons and episodes. */
 @Composable
@@ -61,9 +70,7 @@ fun SeriesScreen(id: Long) {
     val s = content.series
     val episodes = content.episodes
     // Resume what's in progress, else the first unwatched episode.
-    val next = episodes.firstOrNull { it.userData.positionSeconds > 0 && !it.userData.played }
-        ?: episodes.firstOrNull { !it.userData.played }
-        ?: episodes.firstOrNull()
+    val next = episodes.upNext()
     val seasons = episodes.map { it.seasonNumber ?: 0 }.distinct()
     val allWatched = episodes.isNotEmpty() && episodes.all { it.userData.played }
     var menuFor by remember { mutableStateOf<Item?>(null) }
@@ -148,9 +155,9 @@ fun SeriesScreen(id: Long) {
                     WideCard(
                         focusKey = "e${e.id}",
                         image = api.image(e.images.thumb ?: s.images.backdrop, 520),
-                        title = e.episodeName()?.let { n -> e.episodeNumber?.let { "$it. $n" } ?: n } ?: "Episode ${e.episodeNumber ?: ""}",
+                        title = e.episodeLabel(),
                         subtitle = e.durationSeconds?.let { clock(it) },
-                        progress = e.durationSeconds?.let { (e.userData.positionSeconds / it).toFloat() },
+                        progress = e.watchedFraction,
                         watched = e.userData.played,
                         onClick = { app.push(Screen.Player(e.id)) },
                         onLongClick = { menuFor = e },
