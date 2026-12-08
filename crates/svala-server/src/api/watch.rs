@@ -2,6 +2,7 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
@@ -128,6 +129,50 @@ pub async fn mark_unplayed(
     Ok(Json(
         (&watch::set_played(&s.pool, me.user.id, target, false).await?).into(),
     ))
+}
+
+/// Hide an item from Continue watching and Next up.
+///
+/// Its resume point is kept. Playing it again, or marking it played, brings it back.
+#[utoipa::path(
+    put, path = "/api/v1/me/items/{id}/hidden", tag = "watch", operation_id = "hideItem",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Item id")),
+    responses(
+        (status = 204, description = "Hidden"),
+        (status = 401, body = Problem, content_type = "application/problem+json"),
+        (status = 404, body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn hide_item(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    let row = visible_item(&s, &me, id).await?;
+    watch::set_hidden(&s.pool, me.user.id, row.state_id(), true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Show a hidden item in Continue watching and Next up again (e.g. to undo hiding it).
+#[utoipa::path(
+    delete, path = "/api/v1/me/items/{id}/hidden", tag = "watch", operation_id = "unhideItem",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Item id")),
+    responses(
+        (status = 204, description = "Shown again"),
+        (status = 401, body = Problem, content_type = "application/problem+json"),
+        (status = 404, body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn unhide_item(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    let row = visible_item(&s, &me, id).await?;
+    watch::set_hidden(&s.pool, me.user.id, row.state_id(), false).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn series_played(

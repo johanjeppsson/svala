@@ -1741,6 +1741,109 @@
         ]
       }
     },
+    "/api/v1/me/items/{id}/hidden": {
+      "put": {
+        "tags": [
+          "watch"
+        ],
+        "summary": "Hide an item from Continue watching and Next up.",
+        "description": "Its resume point is kept. Playing it again, or marking it played, brings it back.",
+        "operationId": "hideItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Hidden"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "watch"
+        ],
+        "summary": "Show a hidden item in Continue watching and Next up again (e.g. to undo hiding it).",
+        "operationId": "unhideItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Shown again"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/items/{id}/played": {
       "put": {
         "tags": [
@@ -5522,9 +5625,14 @@
           "kind",
           "title",
           "style",
+          "can_hide",
           "entries"
         ],
         "properties": {
+          "can_hide": {
+            "type": "boolean",
+            "description": "Entries can be hidden from this row (`hideItem`), e.g. something you won't finish."
+          },
           "entries": {
             "type": "array",
             "items": {

@@ -213,6 +213,8 @@ data class HomeRow(
     val title: String,
     val libraryId: Long? = null,
     val style: HomeRowStyle,
+    /** Entries can be hidden from this row ([SvalaApi.hide]). */
+    val canHide: Boolean = false,
     val entries: List<HomeEntry>,
 )
 

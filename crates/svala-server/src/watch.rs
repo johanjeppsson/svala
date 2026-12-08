@@ -21,11 +21,13 @@ pub struct StateRow {
     pub played: bool,
     pub play_count: i64,
     pub last_played_at: Option<i64>,
+    /// Hidden from Continue watching and Next up until it's played again.
+    pub hidden: bool,
 }
 
 macro_rules! state_cols {
     () => {
-        "item_id, position_seconds, played, play_count, last_played_at"
+        "item_id, position_seconds, played, play_count, last_played_at, hidden"
     };
 }
 
@@ -60,12 +62,14 @@ pub async fn state(pool: &SqlitePool, user_id: i64, item_id: i64) -> Result<Stat
         }))
 }
 
+/// Saves a change in watch state. Watching again brings a hidden item back.
 async fn save(pool: &SqlitePool, user_id: i64, s: &StateRow) -> Result<()> {
     sqlx::query(
         "INSERT INTO user_item_state (user_id, item_id, position_seconds, played, play_count, last_played_at)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, item_id) DO UPDATE SET position_seconds = excluded.position_seconds,
-           played = excluded.played, play_count = excluded.play_count, last_played_at = excluded.last_played_at",
+           played = excluded.played, play_count = excluded.play_count, last_played_at = excluded.last_played_at,
+           hidden = 0",
     )
     .bind(user_id)
     .bind(s.item_id)
@@ -150,6 +154,21 @@ pub async fn set_played(
     Ok(s)
 }
 
+/// Hide an item from Continue watching and Next up (or show it again), keeping its resume point.
+/// Playing it, or marking it played, shows it again.
+pub async fn set_hidden(pool: &SqlitePool, user_id: i64, item_id: i64, hidden: bool) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO user_item_state (user_id, item_id, hidden) VALUES (?, ?, ?)
+         ON CONFLICT(user_id, item_id) DO UPDATE SET hidden = excluded.hidden",
+    )
+    .bind(user_id)
+    .bind(item_id)
+    .bind(hidden)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Mark every visible episode of a series played or unplayed.
 pub async fn set_series_played(
     pool: &SqlitePool,
@@ -203,7 +222,7 @@ pub async fn continue_watching(
         "SELECT ",
         item_cols!(),
         " FROM items JOIN user_item_state u ON u.item_id = items.id
-         WHERE u.user_id = ? AND u.position_seconds > 0 AND items.version_of IS NULL",
+         WHERE u.user_id = ? AND u.position_seconds > 0 AND NOT u.hidden AND items.version_of IS NULL",
         visible!("items."),
         " ORDER BY u.last_played_at DESC LIMIT ? OFFSET ?"
     ))
@@ -216,7 +235,7 @@ pub async fn continue_watching(
     .await?;
     let total = sqlx::query_scalar(concat!(
         "SELECT COUNT(*) FROM items JOIN user_item_state u ON u.item_id = items.id
-         WHERE u.user_id = ? AND u.position_seconds > 0 AND items.version_of IS NULL",
+         WHERE u.user_id = ? AND u.position_seconds > 0 AND NOT u.hidden AND items.version_of IS NULL",
         visible!("items.")
     ))
     .bind(a.user_id)
@@ -270,7 +289,9 @@ pub async fn next_up(pool: &SqlitePool, a: Access, p: &ListParams) -> Result<(Ve
         .fetch_optional(pool)
         .await?;
         if let Some(next) = next
-            && state(pool, a.user_id, next.id).await?.position_seconds == 0.0
+            && let st = state(pool, a.user_id, next.id).await?
+            && st.position_seconds == 0.0
+            && !st.hidden
         {
             out.push(next);
         }
@@ -295,6 +316,7 @@ mod tests {
             played,
             play_count: count,
             last_played_at: None,
+            hidden: false,
         }
     }
 

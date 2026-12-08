@@ -79,6 +79,7 @@ fun PosterCard(
     width: Dp = Tokens.posterWidth.dp,
     progress: Float? = null,
     watched: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val app = LocalApp.current
     val requester = remember { FocusRequester() }
@@ -86,6 +87,7 @@ fun PosterCard(
     Column(Modifier.width(width)) {
         Card(
             onClick = remember(onClick) { { app.focusKey = focusKey; onClick() } },
+            onLongClick = onLongClick,
             modifier = Modifier.fillMaxWidth().aspectRatio(Tokens.posterRatio).focusRequester(requester),
             shape = CardDefaults.shape(CardShape),
             scale = CardDefaults.scale(focusedScale = 1.06f),
@@ -111,6 +113,7 @@ fun WideCard(
     width: Dp = Tokens.wideCardWidth.dp,
     progress: Float? = null,
     watched: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val app = LocalApp.current
     val requester = remember { FocusRequester() }
@@ -118,6 +121,7 @@ fun WideCard(
     Column(Modifier.width(width)) {
         Card(
             onClick = remember(onClick) { { app.focusKey = focusKey; onClick() } },
+            onLongClick = onLongClick,
             modifier = Modifier.fillMaxWidth().aspectRatio(Tokens.wideRatio).focusRequester(requester),
             shape = CardDefaults.shape(CardShape),
             scale = CardDefaults.scale(focusedScale = 1.05f),
