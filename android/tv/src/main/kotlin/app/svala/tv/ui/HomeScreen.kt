@@ -213,7 +213,12 @@ private fun MoviePoster(api: SvalaApi, m: Item, place: String) {
 @Composable
 private fun LibraryGrid(api: SvalaApi, catalog: Catalog, lib: Library) {
     LaunchedEffect(lib.id) { catalog.refreshLibrary(lib) }
-    val content = catalog.libraryContent[lib.id] ?: return
+    val content = catalog.libraryContent[lib.id]
+    if (content == null) {
+        // Nothing saved for this library yet: say why it's empty instead of a blank page.
+        Text(catalog.error?.let { "Can't reach the server: $it" } ?: "Loading ${lib.name}…", color = Dim, modifier = Modifier.padding(48.dp))
+        return
+    }
     if (content.series.isEmpty() && content.movies.isEmpty()) {
         Text("Nothing in ${lib.name} yet.", color = Dim, modifier = Modifier.padding(48.dp))
         return
