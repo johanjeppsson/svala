@@ -339,3 +339,104 @@ async fn browse_folders_and_scan_schedule() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn age_limits_hide_titles_rated_older() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    let admin = app(&env, false).await;
+    let ids = |v: &Value| -> Vec<i64> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["id"].as_i64().unwrap())
+            .collect()
+    };
+    let film = ids(&json_call(&admin, "GET", "/api/v1/movies", None).await)[0];
+    let show = ids(&json_call(&admin, "GET", "/api/v1/series", None).await)[0];
+    // As identification stores it; the series stays unrated.
+    let rate = |age: i64| {
+        let pool = env.pool.clone();
+        async move {
+            sqlx::query("UPDATE items SET meta = json_object('age', ?) WHERE id = ?")
+                .bind(age)
+                .bind(film)
+                .execute(&pool)
+                .await
+                .unwrap();
+            svala_server::db::refresh_display(&pool, false)
+                .await
+                .unwrap();
+        }
+    };
+    rate(7).await;
+
+    let kid = json_call(
+        &admin,
+        "POST",
+        "/api/v1/users",
+        Some(json!({ "name": "Kid", "role": "member", "age_limit": { "max_age": 7 } })),
+    )
+    .await;
+    assert_eq!(
+        kid["age_limit"],
+        json!({ "max_age": 7, "show_unrated": false })
+    );
+    let (_, body) = call(
+        &admin.as_token(None),
+        "POST",
+        "/api/v1/auth/sessions",
+        Some(json!({ "user_id": kid["id"] })),
+    )
+    .await;
+    let kid_app = admin.as_token(serde_json::from_slice::<Value>(&body).unwrap()["token"].as_str());
+    let seen = |path: &'static str| {
+        let kid_app = &kid_app;
+        async move { ids(&json_call(kid_app, "GET", path, None).await) }
+    };
+    assert_eq!(seen("/api/v1/movies").await, [film]);
+    assert!(seen("/api/v1/series").await.is_empty(), "unrated");
+    let (status, _) = call(
+        &kid_app,
+        "GET",
+        &format!("/api/v1/series/{show}/episodes"),
+        None,
+    )
+    .await;
+    assert!(
+        status == StatusCode::NOT_FOUND
+            || json_call(
+                &kid_app,
+                "GET",
+                &format!("/api/v1/series/{show}/episodes"),
+                None
+            )
+            .await["total"]
+                == 0,
+        "an unrated series' episodes are hidden too"
+    );
+
+    // Unrated titles too, when allowed.
+    let patch = |limit: Value| {
+        let admin = &admin;
+        let uri = format!("/api/v1/users/{}", kid["id"]);
+        async move { call(admin, "PATCH", &uri, Some(json!({ "age_limit": limit }))).await }
+    };
+    patch(json!({ "max_age": 7, "show_unrated": true })).await;
+    assert_eq!(seen("/api/v1/series").await, [show]);
+
+    // Rated older than the limit: gone, and can't be opened.
+    rate(15).await;
+    assert!(seen("/api/v1/movies").await.is_empty());
+    let (status, _) = call(&kid_app, "GET", &format!("/api/v1/items/{film}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // No limit: everything.
+    patch(json!({ "max_age": null })).await;
+    assert_eq!(seen("/api/v1/movies").await, [film]);
+    let (status, _) = patch(json!({ "max_age": 99 })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

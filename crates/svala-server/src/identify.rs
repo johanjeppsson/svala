@@ -478,6 +478,9 @@ pub struct Meta {
     /// Always stored (as null when unknown), so metadata fetched before it existed can be told
     /// apart and fetched again.
     pub certification: Option<String>,
+    /// The youngest age the age rating allows (`7` for `Från 7 år`, `0` for `Btl`), for profiles
+    /// with an age limit. Always stored, like `certification`.
+    pub age: Option<i64>,
     /// Provider ids, e.g. {"tmdb": "1", "imdb": "tt1"}.
     #[serde(default)]
     pub ids: BTreeMap<String, String>,
@@ -661,6 +664,7 @@ pub async fn apply_show(
     if let Some(i) = d.external_ids.tvdb_id {
         ids.insert("tvdb".into(), i.to_string());
     }
+    let rated = d.age_rating(c.country());
     let meta = Meta {
         title: Some(d.name.clone()),
         original_title: d.original_name.clone(),
@@ -669,7 +673,8 @@ pub async fn apply_show(
         premiere_date: nonempty(d.first_air_date.clone()),
         genres: d.genres.iter().map(|g| g.name.clone()).collect(),
         rating: d.vote_average.filter(|r| *r > 0.0),
-        certification: d.age_rating(c.country()),
+        certification: rated.as_ref().map(|r| r.label.clone()),
+        age: rated.and_then(|r| r.age),
         ids,
     };
     sqlx::query("UPDATE shows SET meta = ?, meta_updated_at = ? WHERE id = ?")
@@ -779,6 +784,7 @@ pub async fn apply_movie(
     if let Some(i) = &d.imdb_id {
         ids.insert("imdb".into(), i.clone());
     }
+    let rated = d.age_rating(c.country());
     let meta = Meta {
         title: Some(d.title.clone()),
         original_title: d.original_title.clone(),
@@ -787,7 +793,8 @@ pub async fn apply_movie(
         premiere_date: nonempty(d.release_date.clone()),
         genres: d.genres.iter().map(|g| g.name.clone()).collect(),
         rating: d.vote_average.filter(|r| *r > 0.0),
-        certification: d.age_rating(c.country()),
+        certification: rated.as_ref().map(|r| r.label.clone()),
+        age: rated.and_then(|r| r.age),
         ids,
     };
     sqlx::query("UPDATE items SET meta = ?, meta_updated_at = ? WHERE id = ?")
@@ -1016,7 +1023,7 @@ macro_rules! subject_cols {
          json_patch(CASE WHEN ?1 THEN COALESCE(json_extract(nfo, '$.ids'), '{}') ELSE '{}' END, file_ids) AS ids,
          match_status, tmdb_id,
          -- Metadata from before age ratings were fetched counts as missing.
-         json_type(meta, '$.certification') IS NOT NULL AS has_meta"
+         json_type(meta, '$.age') IS NOT NULL AS has_meta"
     };
 }
 

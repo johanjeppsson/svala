@@ -4551,7 +4551,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Update a user's name, role, color or library access.",
+        "summary": "Update a user's name, role, color, library access or age limit.",
         "operationId": "updateUser",
         "parameters": [
           {
@@ -5036,6 +5036,25 @@
   },
   "components": {
     "schemas": {
+      "AgeLimit": {
+        "type": "object",
+        "description": "Which titles a user sees by age rating.",
+        "properties": {
+          "max_age": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only titles rated for this age or younger (0 = for everyone, e.g. `Btl`); null for no\nlimit."
+          },
+          "show_unrated": {
+            "type": "boolean",
+            "description": "With a limit: also show titles without an age rating."
+          }
+        },
+        "additionalProperties": false
+      },
       "ArtworkStatus": {
         "type": "object",
         "description": "Preparing resized copies of artwork, so browsing doesn't wait on resizing.",
@@ -5322,6 +5341,17 @@
           "role"
         ],
         "properties": {
+          "age_limit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgeLimit",
+                "description": "Defaults to no limit."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "avatar_color": {
             "oneOf": [
               {
@@ -7789,6 +7819,16 @@
         "type": "object",
         "description": "Partial user update: only fields present are changed.",
         "properties": {
+          "age_limit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgeLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "avatar_color": {
             "oneOf": [
               {
@@ -7839,9 +7879,13 @@
           "lock",
           "has_password",
           "library_access",
+          "age_limit",
           "created_at"
         ],
         "properties": {
+          "age_limit": {
+            "$ref": "#/components/schemas/AgeLimit"
+          },
           "avatar_color": {
             "type": "string"
           },

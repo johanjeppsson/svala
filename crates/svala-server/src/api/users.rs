@@ -91,6 +91,29 @@ pub struct LibraryAccess {
     pub library_ids: Vec<i64>,
 }
 
+/// Which titles a user sees by age rating.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgeLimit {
+    /// Only titles rated for this age or younger (0 = for everyone, e.g. `Btl`); null for no
+    /// limit.
+    pub max_age: Option<i64>,
+    /// With a limit: also show titles without an age rating.
+    #[serde(default)]
+    pub show_unrated: bool,
+}
+
+impl AgeLimit {
+    fn check(&self) -> ApiResult<()> {
+        match self.max_age {
+            Some(a) if !(0..=21).contains(&a) => Err(ApiError::bad_request(
+                "max_age is 0–21, or null for no limit.",
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// A user (profile).
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct User {
@@ -102,6 +125,7 @@ pub struct User {
     /// Whether a password is set (required for admins).
     pub has_password: bool,
     pub library_access: LibraryAccess,
+    pub age_limit: AgeLimit,
     /// RFC 3339 timestamp.
     pub created_at: String,
 }
@@ -125,6 +149,10 @@ pub async fn user_response(pool: &SqlitePool, u: &UserRow) -> ApiResult<User> {
             } else {
                 accounts::user_library_ids(pool, u.id).await?
             },
+        },
+        age_limit: AgeLimit {
+            max_age: u.max_age,
+            show_unrated: u.show_unrated,
         },
         created_at: rfc3339(u.created_at),
     })
@@ -196,6 +224,8 @@ pub struct CreateUserRequest {
     pub password: Option<String>,
     /// Defaults to all libraries.
     pub library_access: Option<LibraryAccess>,
+    /// Defaults to no limit.
+    pub age_limit: Option<AgeLimit>,
 }
 
 /// Partial user update: only fields present are changed.
@@ -206,6 +236,7 @@ pub struct UpdateUserRequest {
     pub role: Option<Role>,
     pub avatar_color: Option<AvatarColor>,
     pub library_access: Option<LibraryAccess>,
+    pub age_limit: Option<AgeLimit>,
 }
 
 /// New admin password.
@@ -283,6 +314,9 @@ pub async fn create_user(
         library_ids: vec![],
     });
     check_libraries(&s.pool, &access).await?;
+    if let Some(l) = &req.age_limit {
+        l.check()?;
+    }
     let (lock_kind, lock_hash) = lock_parts(req.lock.as_ref().unwrap_or(&LockRequest::None))?;
     let count = accounts::user_count(&s.pool).await? as usize;
     let color = req
@@ -303,6 +337,9 @@ pub async fn create_user(
         },
     )
     .await?;
+    if let Some(l) = req.age_limit {
+        accounts::set_age_limit(&s.pool, id, l.max_age, l.show_unrated).await?;
+    }
     let user = load_user(&s.pool, id).await?;
     Ok((
         StatusCode::CREATED,
@@ -333,7 +370,7 @@ pub async fn get_user(
     ))
 }
 
-/// Update a user's name, role, color or library access.
+/// Update a user's name, role, color, library access or age limit.
 #[utoipa::path(
     patch, path = "/api/v1/users/{id}", tag = "users", operation_id = "updateUser",
     security(("bearer" = []), ("cookie" = [])),
@@ -381,6 +418,9 @@ pub async fn update_user(
     if let Some(access) = &req.library_access {
         check_libraries(&s.pool, access).await?;
     }
+    if let Some(l) = &req.age_limit {
+        l.check()?;
+    }
     accounts::update_user_fields(
         &s.pool,
         id,
@@ -395,6 +435,9 @@ pub async fn update_user(
     if let Some(access) = &req.library_access {
         let ids: &[i64] = if access.all { &[] } else { &access.library_ids };
         accounts::set_library_access(&s.pool, id, access.all, ids).await?;
+    }
+    if let Some(l) = req.age_limit {
+        accounts::set_age_limit(&s.pool, id, l.max_age, l.show_unrated).await?;
     }
     Ok(Json(
         user_response(&s.pool, &load_user(&s.pool, id).await?).await?,

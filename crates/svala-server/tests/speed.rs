@@ -63,6 +63,11 @@ INSERT INTO images (item_id, kind, source, path, version)
 SELECT id, CASE kind WHEN 'episode' THEN 'thumb' ELSE 'poster' END, 'local', '/img/i' || id, 'v1' FROM items;
 INSERT INTO images (item_id, kind, source, path, version)
 SELECT id, 'backdrop', 'local', '/img/b' || id, 'v1' FROM items WHERE kind = 'movie';
+
+-- Age ratings on most titles (episodes take their series'), some unrated.
+UPDATE shows SET age = CASE WHEN id % 7 = 0 THEN NULL ELSE (id % 4) * 5 END;
+UPDATE items SET age = CASE WHEN show_id IS NOT NULL THEN (SELECT age FROM shows WHERE shows.id = items.show_id)
+  WHEN id % 7 = 0 THEN NULL ELSE (id % 4) * 5 END;
 "#
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(script))
@@ -92,6 +97,12 @@ WHERE kind = 'movie' AND version_of IS NULL AND id % 150 = 1;
         .execute(pool)
         .await
         .unwrap();
+}
+
+async fn kid_id(app: &App) -> i64 {
+    json_call(app, "GET", "/api/v1/me", None).await["user"]["id"]
+        .as_i64()
+        .unwrap()
 }
 
 /// Median time of `runs` calls, after a few to warm up.
@@ -185,10 +196,51 @@ async fn hot_endpoints_stay_within_budget() {
         ),
         ("Next up", "/api/v1/me/next-up?limit=24".into(), 25),
     ];
+    // A child's profile with an age limit, whose every query checks ratings.
+    let kid = json_call(
+        &app,
+        "POST",
+        "/api/v1/users",
+        Some(serde_json::json!({ "name": "Kid", "role": "member", "age_limit": { "max_age": 7, "show_unrated": true } })),
+    )
+    .await;
+    let (_, body) = call(
+        &app.as_token(None),
+        "POST",
+        "/api/v1/auth/sessions",
+        Some(serde_json::json!({ "user_id": kid["id"] })),
+    )
+    .await;
+    let kid =
+        app.as_token(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["token"].as_str());
+    history(&pool, kid_id(&kid).await).await;
+    let kid_checks: &[(&str, String, u64)] = &[
+        ("Home (age limit)", "/api/v1/me/home?limit=24".into(), 50),
+        (
+            "Series (age limit)",
+            "/api/v1/series?library_id=2&limit=100".into(),
+            25,
+        ),
+        (
+            "Movies (age limit)",
+            "/api/v1/movies?library_id=2&limit=100".into(),
+            25,
+        ),
+        (
+            "Next up (age limit)",
+            "/api/v1/me/next-up?limit=24".into(),
+            25,
+        ),
+    ];
+
     let mut over = vec![];
     println!("{:<22} {:>9} {:>8}", "endpoint", "median", "budget");
-    for (name, uri, budget) in checks {
-        let t = median(&app, uri, 15).await;
+    let all = checks
+        .iter()
+        .map(|c| (&app, c))
+        .chain(kid_checks.iter().map(|c| (&kid, c)));
+    for (app, (name, uri, budget)) in all {
+        let t = median(app, uri, 15).await;
         let ms = t.as_secs_f64() * 1000.0;
         println!("{name:<22} {ms:>7.1}ms {budget:>6}ms");
         if ms > *budget as f64 {
