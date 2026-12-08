@@ -474,6 +474,10 @@ pub struct Meta {
     pub genres: Vec<String>,
     /// TMDB user rating, 0–10.
     pub rating: Option<f64>,
+    /// Age rating in the library's country (else the US), as given, e.g. `7`, `Btl`, `PG-13`.
+    /// Always stored (as null when unknown), so metadata fetched before it existed can be told
+    /// apart and fetched again.
+    pub certification: Option<String>,
     /// Provider ids, e.g. {"tmdb": "1", "imdb": "tt1"}.
     #[serde(default)]
     pub ids: BTreeMap<String, String>,
@@ -665,6 +669,7 @@ pub async fn apply_show(
         premiere_date: nonempty(d.first_air_date.clone()),
         genres: d.genres.iter().map(|g| g.name.clone()).collect(),
         rating: d.vote_average.filter(|r| *r > 0.0),
+        certification: d.age_rating(c.country()),
         ids,
     };
     sqlx::query("UPDATE shows SET meta = ?, meta_updated_at = ? WHERE id = ?")
@@ -782,6 +787,7 @@ pub async fn apply_movie(
         premiere_date: nonempty(d.release_date.clone()),
         genres: d.genres.iter().map(|g| g.name.clone()).collect(),
         rating: d.vote_average.filter(|r| *r > 0.0),
+        certification: d.age_rating(c.country()),
         ids,
     };
     sqlx::query("UPDATE items SET meta = ?, meta_updated_at = ? WHERE id = ?")
@@ -1008,7 +1014,9 @@ macro_rules! subject_cols {
         "id, library_id, COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.title') END, file_title, title) AS title,
          COALESCE(CASE WHEN ?1 THEN json_extract(nfo, '$.year') END, file_year) AS year,
          json_patch(CASE WHEN ?1 THEN COALESCE(json_extract(nfo, '$.ids'), '{}') ELSE '{}' END, file_ids) AS ids,
-         match_status, tmdb_id, meta IS NOT NULL AS has_meta"
+         match_status, tmdb_id,
+         -- Metadata from before age ratings were fetched counts as missing.
+         json_type(meta, '$.certification') IS NOT NULL AS has_meta"
     };
 }
 

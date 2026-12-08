@@ -37,7 +37,8 @@ fn tv_100() -> Value {
             {"season_number": 0, "episode_count": 1, "poster_path": null},
             {"season_number": 1, "episode_count": 10, "poster_path": "/s1.jpg"}
         ],
-        "external_ids": {"imdb_id": "tt0000100", "tvdb_id": 111111}
+        "external_ids": {"imdb_id": "tt0000100", "tvdb_id": 111111},
+        "content_ratings": {"results": [{"iso_3166_1": "SE", "rating": "15"}, {"iso_3166_1": "US", "rating": "TV-14"}]}
     })
 }
 
@@ -53,7 +54,11 @@ fn movie(id: i64, title: &str, date: &str, runtime: i64) -> Value {
         "id": id, "title": title, "original_title": title, "release_date": date, "runtime": runtime,
         "overview": format!("{title} ({date})."), "genres": [{"id": 35, "name": "Comedy"}],
         "vote_average": 6.1, "poster_path": format!("/m{id}.jpg"), "backdrop_path": null,
-        "imdb_id": format!("tt{id:07}")
+        "imdb_id": format!("tt{id:07}"),
+        "release_dates": {"results": [
+            {"iso_3166_1": "SE", "release_dates": [{"certification": "11"}]},
+            {"iso_3166_1": "US", "release_dates": [{"certification": ""}, {"certification": "PG"}]}
+        ]}
     })
 }
 
