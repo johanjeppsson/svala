@@ -1,5 +1,6 @@
 package app.svala.tv.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import app.svala.core.Tokens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -204,3 +205,28 @@ fun epCode(season: Long?, episode: Long?): String =
 /** An episode's own name, or null when it only repeats the series name (no real title known). */
 fun app.svala.core.Item.episodeName(): String? =
     title.takeUnless { it.isBlank() || it.equals(seriesTitle, ignoreCase = true) }
+
+/** A small menu of actions for something (long-press OK on a card). The first is focused. */
+@Composable
+fun ActionMenu(title: String, actions: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .background(Panel, androidx.compose.foundation.shape.RoundedCornerShape(Tokens.radius.dp))
+                .padding(28.dp)
+                .width(420.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            actions.forEachIndexed { i, (label, run) ->
+                androidx.tv.material3.Button(
+                    onClick = run,
+                    modifier = Modifier.fillMaxWidth().let { if (i == 0) it.focusRequester(first) else it },
+                ) { Text(label) }
+            }
+            androidx.tv.material3.OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+        }
+    }
+}

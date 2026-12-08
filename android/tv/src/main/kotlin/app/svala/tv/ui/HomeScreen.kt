@@ -31,16 +31,11 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewModelScope
-import androidx.tv.material3.Button
-import androidx.tv.material3.OutlinedButton
+import app.svala.core.Device
 import app.svala.core.HomeRow
 import kotlinx.coroutines.launch
 import app.svala.core.HomeRowStyle
@@ -171,28 +166,15 @@ private fun WideItem(api: SvalaApi, i: Item, place: String, onLongClick: (() -> 
 
 /** Actions for an item in a Home row: the same ones the web app offers. */
 @Composable
-private fun ItemMenu(row: HomeRow, item: Item, onDismiss: () -> Unit, run: (suspend (SvalaApi) -> Unit) -> Unit) {
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.background(Panel, RoundedCornerShape(Tokens.radius.dp)).padding(28.dp).width(420.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                if (item.kind == ItemKind.Episode) item.seriesTitle ?: item.title else item.title,
-                style = MaterialTheme.typography.titleLarge,
-            )
-            Button(onClick = { run { it.hide(item.id) } }, modifier = Modifier.fillMaxWidth().focusRequester(first)) {
-                Text("Remove from ${row.title}")
-            }
-            Button(onClick = { run { it.markPlayed(item.id) } }, modifier = Modifier.fillMaxWidth()) {
-                Text("Mark as watched")
-            }
-            OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
-        }
-    }
-}
+private fun ItemMenu(row: HomeRow, item: Item, onDismiss: () -> Unit, run: (suspend (SvalaApi) -> Unit) -> Unit) =
+    ActionMenu(
+        if (item.kind == ItemKind.Episode) item.seriesTitle ?: item.title else item.title,
+        listOf(
+            "Remove from ${row.title}" to { run { it.hide(item.id) } },
+            "Mark as watched" to { run { it.markPlayed(item.id) } },
+        ),
+        onDismiss,
+    )
 
 @Composable
 private fun SeriesPoster(api: SvalaApi, s: Series, place: String) {
@@ -258,5 +240,46 @@ private fun ProfileTab() {
         } }
         Text("Server: ${app.savedServer}", color = Dim)
         androidx.tv.material3.Button(onClick = { app.switchProfile() }) { Text("Switch profile") }
+        Devices()
+    }
+}
+
+/** Where this profile is signed in; other devices can be signed out from here. */
+@Composable
+private fun Devices() {
+    val app = LocalApp.current
+    val api = app.api ?: return
+    var devices by remember { mutableStateOf<List<Device>?>(null) }
+    var signingOut by remember { mutableStateOf<Device?>(null) }
+    suspend fun load() { devices = runCatching { api.myDevices().items }.getOrNull() ?: devices }
+    LaunchedEffect(Unit) { load() }
+    fun name(d: Device) = d.deviceName ?: d.client ?: "Unknown device"
+    signingOut?.let { d ->
+        ActionMenu("${name(d)}", listOf("Sign out" to {
+            signingOut = null
+            devices = devices?.filter { it.id != d.id }
+            app.viewModelScope.launch { runCatching { api.signOutDevice(d.id) }; load() }
+        }), onDismiss = { signingOut = null })
+    }
+    val list = devices ?: return
+    Text("Signed in on", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+    LazyColumn(Modifier.width(640.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(list, key = { it.id }) { d ->
+            androidx.tv.material3.ListItem(
+                selected = false,
+                onClick = { if (!d.current) signingOut = d },
+                headlineContent = { Text(name(d)) },
+                supportingContent = {
+                    Text(
+                        when {
+                            d.current -> "This device"
+                            d.nowPlaying != null -> "Watching ${d.nowPlaying}"
+                            else -> "Last used ${d.lastSeenAt.take(10)}"
+                        },
+                        color = Dim,
+                    )
+                },
+            )
+        }
     }
 }

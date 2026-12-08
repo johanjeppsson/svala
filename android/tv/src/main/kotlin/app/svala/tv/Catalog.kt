@@ -56,6 +56,18 @@ class Catalog(private val api: SvalaApi) {
         }
     }
 
+    /** Shows episodes as watched or not at once, before the server is asked to. */
+    fun markEpisodes(seriesId: Long, ids: Set<Long>, played: Boolean) {
+        val c = series[seriesId] ?: return
+        val episodes = c.episodes.map { e ->
+            if (e.id in ids) e.copy(userData = e.userData.copy(played = played, positionSeconds = 0.0)) else e
+        }
+        series[seriesId] = SeriesContent(
+            c.series.copy(playedEpisodeCount = episodes.count { it.userData.played }.toLong()),
+            episodes,
+        )
+    }
+
     suspend fun refreshSeries(id: Long) = attempt {
         series[id] = SeriesContent(api.seriesById(id), api.episodes(id).items)
     }

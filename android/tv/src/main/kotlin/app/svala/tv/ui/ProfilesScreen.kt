@@ -44,6 +44,18 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import app.svala.core.Direction
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import app.svala.core.LockKind
 import app.svala.core.Profile
 import app.svala.core.Secret
@@ -125,17 +137,19 @@ private fun LockEntry(p: Profile, onCancel: () -> Unit, submit: suspend (Secret)
     val pin = remember { mutableStateListOf<Char>() }
     val pattern = remember { mutableStateListOf<Direction>() }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    var usePassword by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    LaunchedEffect(usePassword) { runCatching { focus.requestFocus() } }
 
-    fun send() {
+    fun send(secret: Secret = if (p.lock == LockKind.Pin) Secret.Pin(pin.joinToString("")) else Secret.Pattern(pattern.toList())) {
         if (busy) return
-        val secret = if (p.lock == LockKind.Pin) Secret.Pin(pin.joinToString("")) else Secret.Pattern(pattern.toList())
         busy = true
         scope.launch {
             error = submit(secret)
             busy = false
             pin.clear()
             pattern.clear()
+            password = ""
         }
     }
 
@@ -146,8 +160,18 @@ private fun LockEntry(p: Profile, onCancel: () -> Unit, submit: suspend (Secret)
     ) {
         Avatar(p.name, p.avatarColor, 96.dp)
         Text(p.name, style = MaterialTheme.typography.headlineSmall)
-        if (p.lock == LockKind.Pattern) {
-            Text("Enter the pattern with the arrow keys, then press OK. Back clears.", color = Dim)
+        if (usePassword) {
+            BackHandler { usePassword = false }
+            Text("Enter the password.", color = Dim)
+            PasswordField(password, { password = it }, focus) { if (password.isNotEmpty()) send(Secret.Password(password)) }
+            Button(onClick = { send(Secret.Password(password)) }, enabled = !busy && password.isNotEmpty()) { Text("Sign in") }
+        } else if (p.lock == LockKind.Pattern) {
+            Text(
+                "Enter the pattern with the arrow keys, then press OK. Back clears." +
+                    if (p.hasPassword && pattern.isEmpty()) "\nPress OK now to use the password instead." else "",
+                color = Dim,
+                textAlign = TextAlign.Center,
+            )
             Row(
                 Modifier
                     .focusRequester(focus)
@@ -158,7 +182,10 @@ private fun LockEntry(p: Profile, onCancel: () -> Unit, submit: suspend (Secret)
                             Key.DirectionDown -> pattern.add(Direction.Down)
                             Key.DirectionLeft -> pattern.add(Direction.Left)
                             Key.DirectionRight -> pattern.add(Direction.Right)
-                            Key.DirectionCenter, Key.Enter -> if (pattern.size >= 4) send()
+                            Key.DirectionCenter, Key.Enter -> when {
+                                pattern.size >= 4 -> send()
+                                pattern.isEmpty() && p.hasPassword -> usePassword = true
+                            }
                             Key.Back -> if (pattern.isEmpty()) onCancel() else pattern.clear()
                             else -> return@onPreviewKeyEvent false
                         }
@@ -194,10 +221,33 @@ private fun LockEntry(p: Profile, onCancel: () -> Unit, submit: suspend (Secret)
                 onDelete = { if (pin.isNotEmpty()) pin.removeAt(pin.lastIndex) else onCancel() },
                 onDone = { if (pin.size >= 4) send() },
             )
+            if (p.hasPassword) OutlinedButton(onClick = { usePassword = true }) { Text("Use password instead") }
         }
         error?.let { Text(it, color = Bad) }
         if (busy) Text("Signing in…", color = Dim)
     }
+}
+
+@Composable
+private fun PasswordField(value: String, onChange: (String) -> Unit, focus: FocusRequester, onGo: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        textStyle = TextStyle(color = Color.White, fontSize = 22.sp),
+        cursorBrush = SolidColor(Accent),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { onGo() }),
+        modifier = Modifier
+            .width(420.dp)
+            .focusRequester(focus)
+            .onFocusChanged { focused = it.isFocused }
+            .background(Panel2, CardShape)
+            .border(2.dp, if (focused) Accent else Line, CardShape)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+    )
 }
 
 @Composable

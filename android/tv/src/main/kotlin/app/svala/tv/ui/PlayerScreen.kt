@@ -153,6 +153,8 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
     var seekTarget by remember { mutableStateOf<Double?>(null) }
     var subtitle by remember { mutableStateOf(initialPlan.subtitles.firstOrNull { it.forced && it.url != null }?.id) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Embedded subtitles are extracted from the whole file on first use; say so while waiting.
+    var subsReady by remember { mutableStateOf(initialPlan.subtitlesReady) }
     var poke by remember { mutableIntStateOf(0) } // restarts the overlay's hide timer
     val focus = remember { FocusRequester() }
 
@@ -175,6 +177,7 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
         if (group == null) {
             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         } else {
+            subsReady = true
             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
         }
         player.trackSelectionParameters = b.build()
@@ -335,6 +338,14 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Playback failed: $it", color = Bad, modifier = Modifier.background(Color(0xCC000000)).padding(20.dp))
             }
+        }
+        val waitingForSubs = !subsReady && plan.subtitles.any { it.id == subtitle && it.source == "embedded" }
+        if (waitingForSubs) {
+            Text(
+                "Extracting subtitles from the file… (first time only, can take ~30 s)",
+                color = Dim,
+                modifier = Modifier.align(Alignment.TopEnd).padding(32.dp).background(Color(0xCC000000)).padding(horizontal = 16.dp, vertical = 10.dp),
+            )
         }
         if (overlay) {
             Column(

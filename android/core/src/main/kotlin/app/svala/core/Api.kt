@@ -87,6 +87,8 @@ class SvalaApi(
     suspend fun markUnplayed(itemId: Long) = sendNoContent("DELETE", "me/items/$itemId/played")
     suspend fun markSeriesPlayed(seriesId: Long) = sendNoContent("PUT", "me/series/$seriesId/played")
     suspend fun markSeriesUnplayed(seriesId: Long) = sendNoContent("DELETE", "me/series/$seriesId/played")
+    suspend fun myDevices(): Page<Device> = get("me/devices", "limit" to "100")
+    suspend fun signOutDevice(id: Long) = sendNoContent("DELETE", "me/devices/$id")
     /** Hide from Continue watching and Next up until it's played again. */
     suspend fun hide(itemId: Long) = sendNoContent("PUT", "me/items/$itemId/hidden")
 
