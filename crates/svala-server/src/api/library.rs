@@ -118,6 +118,21 @@ pub struct Series {
     /// Episodes the signed-in user has played.
     pub played_episode_count: i64,
     pub images: Images,
+    /// From the metadata provider (TMDB), once identified, e.g. `["Comedy", "Family"]`.
+    pub genres: Vec<String>,
+    /// TMDB user rating, 0–10, once identified.
+    pub rating: Option<f64>,
+}
+
+/// Genres from the JSON array the database queries produce.
+fn genres(json: Option<&str>) -> Vec<String> {
+    json.and_then(|j| serde_json::from_str(j).ok())
+        .unwrap_or_default()
+}
+
+/// Ratings rounded to one decimal, as shown.
+fn rating(r: Option<f64>) -> Option<f64> {
+    r.filter(|r| *r > 0.0).map(|r| (r * 10.0).round() / 10.0)
 }
 
 impl From<db::ShowRow> for Series {
@@ -131,6 +146,8 @@ impl From<db::ShowRow> for Series {
             episode_count: r.episodes,
             played_episode_count: r.played_episodes,
             images: Images::from_json(r.images.as_deref()),
+            genres: genres(r.genres.as_deref()),
+            rating: rating(r.rating),
         }
     }
 }
@@ -188,6 +205,11 @@ pub struct Item {
     pub part: Option<i64>,
     /// The part to play when this one ends.
     pub next_part_id: Option<i64>,
+    /// From the metadata provider (TMDB), once identified, e.g. `["Comedy", "Family"]`. Empty for
+    /// episodes (see the series).
+    pub genres: Vec<String>,
+    /// TMDB user rating, 0–10, once identified.
+    pub rating: Option<f64>,
     /// Every version of this title (other cuts, qualities or copies, listed once as the best of
     /// them), this one included, when there is more than one. Watch state is shared between
     /// them. Only filled in by `getItem`; empty in lists.
@@ -283,6 +305,8 @@ impl Item {
                 .map(|_| Images::from_json(r.series_images.as_deref())),
             part: r.part,
             next_part_id: r.next_part,
+            genres: genres(r.genres.as_deref()),
+            rating: rating(r.rating),
             versions: vec![],
         }
     }

@@ -32,6 +32,7 @@ Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
 | A page per library (posters) | ✅ | ✅ | TV: as tabs on Home |
 | Search within a library | ✅ | ❌ | web: the filter box in the top bar; the API supports `q` |
 | Series page with seasons | ✅ | ✅ | |
+| Genres and rating (TMDB) | ✅ | 🟡 | web: series page, player and genre chips on library pages; TV: series page only, no genre filter yet |
 | Mark watched / unwatched | ✅ | ✅ | TV: long-press an episode or a Home card; "Mark all watched" on the series page |
 | Remove from Continue watching / Next up | ✅ | ✅ | server rows say `can_hide`; web: ✕ on the card (with Undo), TV: long-press OK. Comes back when played again |
 | Going back keeps your place | ✅ | ✅ | both show the last copy at once (same scroll position) and refresh it in the background |

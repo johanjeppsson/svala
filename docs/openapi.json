@@ -5782,6 +5782,7 @@
           "size_bytes",
           "user_data",
           "images",
+          "genres",
           "versions"
         ],
         "properties": {
@@ -5808,6 +5809,13 @@
           },
           "file_name": {
             "type": "string"
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "From the metadata provider (TMDB), once identified, e.g. `[\"Comedy\", \"Family\"]`. Empty for\nepisodes (see the series)."
           },
           "id": {
             "type": "integer",
@@ -5857,6 +5865,14 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "rating": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "TMDB user rating, 0–10, once identified."
           },
           "season_number": {
             "type": [
@@ -7120,12 +7136,20 @@
           "provider_ids",
           "episode_count",
           "played_episode_count",
-          "images"
+          "images",
+          "genres"
         ],
         "properties": {
           "episode_count": {
             "type": "integer",
             "format": "int64"
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "From the metadata provider (TMDB), once identified, e.g. `[\"Comedy\", \"Family\"]`."
           },
           "id": {
             "type": "integer",
@@ -7154,6 +7178,14 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "rating": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "TMDB user rating, 0–10, once identified."
           },
           "title": {
             "type": "string"

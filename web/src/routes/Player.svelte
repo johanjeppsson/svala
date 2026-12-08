@@ -3,7 +3,7 @@
   import { onDestroy } from 'svelte';
   import { api, client, errorMessage, type S } from '../lib/api/client';
   import { CAPS } from '../lib/caps';
-  import { epCode, episodeName, fmtTime, videoLabel } from '../lib/format';
+  import { epCode, episodeName, fmtTime, genresAndRating, videoLabel } from '../lib/format';
   import IdentifyDialog from '../components/IdentifyDialog.svelte';
   import { isAdmin } from '../lib/session.svelte';
   import { navigate } from '../lib/router.svelte';
@@ -183,6 +183,9 @@
             <button class="ghost small" type="button" onclick={() => (identifying = true)}>Identify…</button>
           {/if}
         </h2>
+        {#if item.kind === 'movie' && (item.year || genresAndRating(item))}
+          <div class="dim">{[item.year, genresAndRating(item)].filter(Boolean).join(' · ')}</div>
+        {/if}
         {#if item.overview}<p class="dim">{item.overview}</p>{/if}
       </div>
 

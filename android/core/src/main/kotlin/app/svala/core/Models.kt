@@ -90,6 +90,10 @@ data class Series(
     val episodeCount: Long,
     val playedEpisodeCount: Long,
     val images: Images,
+    /** From TMDB once identified, e.g. ["Comedy", "Family"]. */
+    val genres: List<String> = emptyList(),
+    /** TMDB user rating, 0–10. */
+    val rating: Double? = null,
 )
 
 @Serializable
@@ -125,6 +129,10 @@ data class Item(
     val part: Long? = null,
     /** The part to play when this one ends. */
     val nextPartId: Long? = null,
+    /** From TMDB once identified (movies; empty for episodes). */
+    val genres: List<String> = emptyList(),
+    /** TMDB user rating, 0–10. */
+    val rating: Double? = null,
     /** Every version of the title when there are several (only from [SvalaApi.item]). */
     val versions: List<ItemVersion> = emptyList(),
 )
@@ -247,3 +255,7 @@ data class Device(
     val current: Boolean,
     val nowPlaying: String? = null,
 )
+
+/** "Comedy · Family · ★ 7.4": the first genres and the rating, as the web app shows them. */
+fun genresAndRating(genres: List<String>, rating: Double?, max: Int = 3): String =
+    (genres.take(max) + listOfNotNull(rating?.let { "★ %.1f".format(java.util.Locale.ROOT, it) })).joinToString(" · ")

@@ -6,7 +6,7 @@
   import { isAdmin } from '../lib/session.svelte';
   import { sized } from '../lib/images';
   import { all, api, client, errorMessage, type S } from '../lib/api/client';
-  import { episodeName, fmtTime, videoLabel } from '../lib/format';
+  import { episodeName, fmtTime, genresAndRating, videoLabel } from '../lib/format';
   import { cached, remember } from '../lib/cache';
 
   let { id }: { id: number } = $props();
@@ -62,6 +62,7 @@
         {/if}
         <div class="hstack">
           {#if show.year}<span class="dim">{show.year}</span>{/if}
+          {#if genresAndRating(show)}<span class="dim">{genresAndRating(show)}</span>{/if}
           <span class="dim small">{show.played_episode_count}/{show.episode_count} watched</span>
           <WatchedToggle kind="series" id={show.id} played={show.played_episode_count === show.episode_count} onchange={load} />
           {#if isAdmin()}<button class="ghost small" type="button" onclick={() => (identifying = true)}>Identify…</button>{/if}
