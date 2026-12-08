@@ -54,6 +54,7 @@ Everything (web UI, Android apps, third-party clients) uses the same versioned H
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 SVALA_REQUIRE_FFMPEG=1 cargo test --all-targets   # end-to-end tests need ffmpeg with libx264
+SVALA_SPEED=1 cargo test --release --test speed -- --nocapture   # speed budgets (CI runs this too)
 cargo run -q -- openapi > docs/openapi.json         # after changing the API
 ```
 
