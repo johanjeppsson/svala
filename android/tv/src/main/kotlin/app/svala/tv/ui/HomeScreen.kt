@@ -1,5 +1,6 @@
 package app.svala.tv.ui
 
+import app.svala.core.Tokens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -181,7 +182,7 @@ private fun LibraryGrid(api: SvalaApi, catalog: Catalog, lib: Library) {
     // One scroll position per library, kept while visiting a series or playing.
     val state = rememberSaveable(lib.id, saver = LazyGridState.Saver) { LazyGridState() }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(150.dp),
+        columns = GridCells.Adaptive(Tokens.posterWidth.dp),
         state = state,
         contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 24.dp, bottom = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp),

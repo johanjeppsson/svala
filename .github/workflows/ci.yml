@@ -38,6 +38,9 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      - name: Design tokens are up to date
+        run: node design/gen.mjs --check
+
       # The server embeds web/dist, so the web app is built before any Rust step.
       - name: Web app (install, type-check against the API spec, build)
         working-directory: web

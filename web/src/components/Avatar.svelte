@@ -7,5 +7,5 @@
 >
 
 <style>
-  .av { display: inline-grid; place-items: center; border-radius: 28%; color: #0d0f14; font-weight: 750; flex: none; }
+  .av { display: inline-grid; place-items: center; border-radius: var(--avatar-corner); color: var(--accent-ink); font-weight: 750; flex: none; }
 </style>

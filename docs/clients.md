@@ -1,0 +1,49 @@
+# Clients
+
+Svala has several clients, and they should feel like one product. Three rules keep them from
+drifting apart:
+
+1. **The server decides, clients display.** What to show (rows, the next episode, resume points,
+   how to play a file) comes from the API. A client shouldn't work out on its own what another
+   client works out differently.
+2. **One look.** Colors and sizes live in [`design/tokens.json`](../design/tokens.json);
+   `node design/gen.mjs` writes each client's copy and CI fails if a copy is stale. Text sizes and
+   spacing may scale per platform (a TV is read from across the room), but the palette, shapes
+   and proportions are shared.
+3. **This table is kept honest.** A change that adds or alters something users see either does
+   it in every client, or marks the gap here in the same PR.
+
+Speed is a feature: every screen shows cached content at once and refreshes in the background,
+and speed is judged on optimized release builds only.
+
+Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
+
+| Feature | Web | Android TV | Notes |
+|---|---|---|---|
+| **Getting in** | | | |
+| First-run setup (admin account, first library) | ✅ | — | TV points to the web app if the server isn't set up |
+| Connect to a server by address | — | ✅ | |
+| Profile picker | ✅ | ✅ | |
+| PIN / pattern unlock | ✅ | ✅ | TV: number pad or the remote's digits; pattern with the arrow keys |
+| Password sign-in | ✅ | ❌ | TV: profiles with only a password can't sign in yet |
+| Switch profile / sign out | ✅ | ✅ | |
+| **Browsing** | | | |
+| Home: Continue watching, Next up | ✅ | ✅ | |
+| Home: a row per library | ✅ | ✅ | |
+| A page per library (posters) | ✅ | ✅ | TV: as tabs on Home |
+| Search within a library | ❌ | ❌ | the API supports `q` |
+| Series page with seasons | ✅ | ✅ | |
+| Mark watched / unwatched | ✅ | ❌ | |
+| Remove from Continue watching | ❌ | ❌ | |
+| Going back keeps your place | 🟡 | ✅ | web: browser history, lists reload |
+| **Playing** | | | |
+| Resume or start over | ✅ | ✅ | |
+| Progress reporting | ✅ | ✅ | |
+| Seeking in converted streams (restart) | ✅ | ✅ | |
+| Audio track choice | ✅ | ✅ | |
+| Subtitles | ✅ | 🟡 | TV: no "extracting subtitles…" status for embedded tracks yet |
+| Play next episode at the end | ❌ | ❌ | |
+| Shows how it's played (direct / converted) | ✅ | ✅ | |
+| **Your account** | | | |
+| Signed-in devices | ✅ | ❌ | |
+| **Admin** (libraries, jobs, users, identification, settings, dashboard) | ✅ | — | admin stays in the web app |

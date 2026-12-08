@@ -111,7 +111,7 @@ fun ProfilesScreen() {
                 }
             }
         }
-        error?.let { Text(it, color = Color(0xFFFF8A80)) }
+        error?.let { Text(it, color = Bad) }
         OutlinedButton(onClick = { app.changeServer() }) { Text("Change server (${app.savedServer ?: "?"})") }
     }
 }
@@ -170,7 +170,7 @@ private fun LockEntry(p: Profile, onCancel: () -> Unit, submit: suspend (Secret)
             ) {
                 repeat(maxOf(4, pattern.size)) { i ->
                     Box(
-                        Modifier.size(44.dp).background(Color(0xFF1A1F2B), RoundedCornerShape(10.dp)),
+                        Modifier.size(44.dp).background(Panel2, CardShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -195,7 +195,7 @@ private fun LockEntry(p: Profile, onCancel: () -> Unit, submit: suspend (Secret)
                 onDone = { if (pin.size >= 4) send() },
             )
         }
-        error?.let { Text(it, color = Color(0xFFFF8A80)) }
+        error?.let { Text(it, color = Bad) }
         if (busy) Text("Signing in…", color = Dim)
     }
 }

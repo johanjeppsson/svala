@@ -9,6 +9,9 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.darkColorScheme
 import app.svala.core.SvalaApi
+import app.svala.core.Tokens
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 import app.svala.tv.AppViewModel
 import coil3.ImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -19,19 +22,30 @@ import androidx.compose.ui.graphics.RectangleShape
 val LocalApp = staticCompositionLocalOf<AppViewModel> { error("no app") }
 val LocalImages = staticCompositionLocalOf<ImageLoader> { error("no image loader") }
 
-val Accent = Color(0xFF6AA8FF)
-val Background = Color(0xFF0D0F14)
-val Dim = Color(0xFF8C96A8)
+// The shared palette (design/tokens.json), as Compose colors.
+val Accent = Color(Tokens.accent)
+val AccentInk = Color(Tokens.accentInk)
+val Background = Color(Tokens.bg)
+val Panel = Color(Tokens.panel)
+val Panel2 = Color(Tokens.panel2)
+val Line = Color(Tokens.line)
+val TextColor = Color(Tokens.text)
+val Dim = Color(Tokens.dim)
+val Bad = Color(Tokens.bad)
+
+/** Cards, fields: the shared corner radius. */
+val CardShape = RoundedCornerShape(Tokens.radius.dp)
 
 @Composable
 fun SvalaTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Accent,
-            onPrimary = Background,
+            onPrimary = AccentInk,
             background = Background,
             surface = Background,
-            onSurface = Color(0xFFEEF2F8),
+            onSurface = TextColor,
+            surfaceVariant = Panel2,
             onSurfaceVariant = Dim,
             border = Accent,
         ),

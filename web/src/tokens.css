@@ -1,0 +1,24 @@
+/* Generated from design/tokens.json by design/gen.mjs. Do not edit. */
+:root {
+  --bg: #0d0f14;
+  --panel: #161a22;
+  --panel-2: #1d222c;
+  --line: #262c38;
+  --text: #e8eaf0;
+  --dim: #8b93a3;
+  --accent: #6aa8ff;
+  --accent-ink: #0d0f14;
+  --ok: #5fd38d;
+  --warn: #f2b84b;
+  --bad: #ff7a7a;
+  --scrim: #000000;
+  --radius: 12px;
+  --radius-small: 9px;
+  --poster-width: 150px;
+  --wide-card-width: 260px;
+  --progress-height: 4px;
+  --gap: 16px;
+  --ratio-poster: 0.6667;
+  --ratio-wide: 1.7778;
+  --avatar-corner: 28%;
+}

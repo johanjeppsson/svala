@@ -68,6 +68,12 @@ npm run check    # type-check against the API spec
 npm run build    # web/dist, embedded by the next cargo build
 ```
 
+Android TV app: see [`android/README.md`](android/README.md).
+
+Clients share one look and stay feature-aligned: colors and sizes come from
+[`design/tokens.json`](design/tokens.json) (`node design/gen.mjs` regenerates each client's
+copy), and [`docs/clients.md`](docs/clients.md) tracks which client has what.
+
 CI runs the same checks on every pull request; PRs merge automatically once CI passes.
 
 ## Licence

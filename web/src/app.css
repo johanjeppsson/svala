@@ -1,18 +1,4 @@
-:root {
-  --bg: #0d0f14;
-  --panel: #161a22;
-  --panel-2: #1d222c;
-  --line: #262c38;
-  --text: #e8eaf0;
-  --dim: #8b93a3;
-  --accent: #6aa8ff;
-  --accent-ink: #0d0f14;
-  --ok: #5fd38d;
-  --warn: #f2b84b;
-  --bad: #ff7a7a;
-  --radius: 12px;
-  color-scheme: dark;
-}
+:root { color-scheme: dark; }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; }
 a { color: var(--accent); text-decoration: none; }
@@ -30,11 +16,11 @@ a.card:hover, a.card:focus-visible { border-color: var(--accent); transform: tra
 .card.plain { background: none; border: none; padding: 0; }
 .card.plain .art { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .15s; }
 a.card.plain:hover .art, a.card.plain:focus-visible .art { outline-color: var(--accent); }
-.row.poster-row { grid-auto-columns: 150px; gap: 16px; }
-.posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 22px 16px; }
+.row.poster-row { grid-auto-columns: var(--poster-width); gap: var(--gap); }
+.posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--poster-width), 1fr)); gap: 22px var(--gap); }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
 
-button, .btn { font: inherit; cursor: pointer; border-radius: 9px; padding: 8px 16px; border: 1px solid transparent; background: var(--accent); color: var(--accent-ink); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+button, .btn { font: inherit; cursor: pointer; border-radius: var(--radius-small); padding: 8px 16px; border: 1px solid transparent; background: var(--accent); color: var(--accent-ink); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
 button:disabled { opacity: .5; cursor: default; }
 button.ghost { background: var(--panel-2); color: var(--text); border-color: var(--line); }
 button.ghost:hover:not(:disabled) { border-color: var(--accent); }
@@ -43,7 +29,7 @@ button.link { background: none; color: var(--accent); padding: 0; font-weight: 5
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 input[type=text], input[type=password], input[type=number], input:not([type]), select {
-  font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 8px 12px; width: 100%;
+  font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-small); padding: 8px 12px; width: 100%;
 }
 label.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--dim); }
 label.check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }

@@ -64,7 +64,7 @@ fun SeriesScreen(id: Long) {
         Art(api.image(s.images.backdrop, 1280), "", Modifier.fillMaxSize())
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0f to Color(0x990D0F14), 0.45f to Color(0xE60D0F14), 1f to Background),
+                Brush.verticalGradient(0f to Background.copy(alpha = 0.6f), 0.45f to Background.copy(alpha = 0.9f), 1f to Background),
             ),
         )
         Column(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -75,7 +75,7 @@ fun SeriesScreen(id: Long) {
                 color = Dim,
             )
             s.overview?.let {
-                Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(760.dp), color = Color(0xFFD5DBE5))
+                Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(760.dp), color = TextColor)
             }
             if (next != null) {
                 val resuming = next.userData.positionSeconds > 0 && !next.userData.played

@@ -78,13 +78,13 @@ fun ConnectScreen() {
                 .width(520.dp)
                 .focusRequester(field)
                 .onFocusChanged { focused = it.isFocused }
-                .background(Color(0xFF1A1F2B), RoundedCornerShape(10.dp))
-                .border(2.dp, if (focused) Accent else Color(0xFF2A3142), RoundedCornerShape(10.dp))
+                .background(Panel2, CardShape)
+                .border(2.dp, if (focused) Accent else Line, CardShape)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
         )
         Button(onClick = { go() }, enabled = !busy && address.isNotBlank()) {
             Text(if (busy) "Connecting…" else "Connect")
         }
-        error?.let { Text(it, color = Color(0xFFFF8A80)) }
+        error?.let { Text(it, color = Bad) }
     }
 }
