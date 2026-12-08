@@ -1,30 +1,38 @@
-package app.svala.tv
+package app.svala.core
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import app.svala.core.Home
-import app.svala.core.Item
-import app.svala.core.Library
-import app.svala.core.LibraryKind
-import app.svala.core.Series
-import app.svala.core.SvalaApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import java.io.File
 
 data class LibraryContent(val series: List<Series>, val movies: List<Item>)
 
 data class SeriesContent(val series: Series, val episodes: List<Item>)
 
+/** What the app showed last time, so the next start can show it at once. */
+@Serializable
+data class Snapshot(val user: User, val libraries: List<Library>, val home: Home)
+
 /**
  * What's been loaded from the server, kept while moving between screens so going back shows
- * the same rows at once (and in the same place) while a fresh copy loads.
+ * the same rows at once (and in the same place) while a fresh copy loads. Home is also kept on
+ * disk ([snapshotFile]) for the next app start.
  */
-class Catalog(private val api: SvalaApi) {
-    var libraries by mutableStateOf<List<Library>?>(null)
+class Catalog(
+    private val api: SvalaApi,
+    private val user: User?,
+    private val snapshotFile: File?,
+    start: Snapshot? = null,
+) {
+    var libraries by mutableStateOf(start?.libraries)
         private set
-    var home by mutableStateOf<Home?>(null)
+    var home by mutableStateOf(start?.home)
         private set
 
     /** Takes an item out of a Home row at once, before the server is asked to. */
@@ -46,6 +54,9 @@ class Catalog(private val api: SvalaApi) {
             libraries = libs.await()
             home = h.await()
         }
+        val u = user ?: return@attempt
+        val snap = Snapshot(u, libraries ?: return@attempt, home ?: return@attempt)
+        snapshotFile?.let { f -> withContext(Dispatchers.IO) { writeSnapshot(f, snap) } }
     }
 
     suspend fun refreshLibrary(lib: Library) = attempt {
@@ -79,5 +90,17 @@ class Catalog(private val api: SvalaApi) {
         } catch (e: Exception) {
             error = e.message ?: e.javaClass.simpleName
         }
+    }
+}
+
+/** The snapshot in [f], or null if there is none or it can't be read (e.g. an older format). */
+fun readSnapshot(f: File): Snapshot? =
+    runCatching { SvalaJson.decodeFromString(Snapshot.serializer(), f.readText()) }.getOrNull()
+
+private fun writeSnapshot(f: File, s: Snapshot) {
+    runCatching {
+        val tmp = File(f.path + ".tmp")
+        tmp.writeText(SvalaJson.encodeToString(Snapshot.serializer(), s))
+        tmp.renameTo(f)
     }
 }

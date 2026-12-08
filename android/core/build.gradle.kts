@@ -22,6 +22,14 @@ dependencies {
     api(libs.serialization.json)
     api(libs.coroutines.android)
     implementation(libs.datastore.preferences)
+    // App state shared by the TV and phone apps (see AppViewModel): view model and
+    // Compose snapshot state, no UI.
+    api(libs.lifecycle.viewmodel)
+    api(platform(libs.compose.bom))
+    api(libs.compose.runtime)
+    // Playback shared by both apps (see Playback).
+    api(libs.media3.exoplayer)
+    implementation(libs.media3.okhttp)
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.coroutines.test)

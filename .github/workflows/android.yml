@@ -33,11 +33,17 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Tests, lint and the TV app
-        run: ./gradlew --no-configuration-cache :core:testDebugUnitTest :tv:lintDebug :tv:assembleRelease
+      - name: Tests, lint, and the TV and phone apps
+        run: ./gradlew --no-configuration-cache :core:testDebugUnitTest :tv:lintDebug :phone:lintDebug :tv:assembleRelease :phone:assembleRelease
 
       - uses: actions/upload-artifact@v7
         with:
           name: svala-tv
           path: android/tv/build/outputs/apk/release/tv-release.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: svala-phone
+          path: android/phone/build/outputs/apk/release/phone-release.apk
           if-no-files-found: error

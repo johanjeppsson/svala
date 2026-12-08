@@ -1,4 +1,4 @@
-package app.svala.tv
+package app.svala.core
 
 import android.app.Application
 import android.os.Build
@@ -10,14 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import app.svala.core.ApiException
-import app.svala.core.DeviceCapabilities
-import app.svala.core.Secret
-import app.svala.core.SessionStore
-import app.svala.core.SignInRequest
-import app.svala.core.SvalaApi
-import app.svala.core.User
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import java.io.File
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Where the user is. The last entry of the back stack is on screen. */
@@ -30,8 +25,13 @@ sealed interface Screen {
     data class Player(val itemId: Long) : Screen
 }
 
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+/**
+ * App state shared by the TV and phone apps: the server, the signed-in profile, loaded content
+ * and where the user is. Each app subclasses it with its name (see [capabilities]).
+ */
+abstract class AppViewModel(app: Application, clientName: String) : AndroidViewModel(app) {
     private val store = SessionStore(app)
+    private val snapshotFile = File(app.filesDir, "snapshot.json")
 
     /** The server, once connected. */
     var api: SvalaApi? by mutableStateOf(null)
@@ -41,10 +41,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var catalog: Catalog? by mutableStateOf(null)
         private set
 
-    /**
-     * The card that opened the screen on top, to focus again when coming back to it.
-     * Not state: read once by the card when it's composed again.
-     */
     /**
      * The card each screen in the stack last opened something from, so coming back focuses it.
      * Kept per screen: a library → series → player → back → back keeps both places.
@@ -63,7 +59,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var homeTab by mutableIntStateOf(0)
     val screen: Screen get() = stack.last()
 
-    val capabilities by lazy { DeviceCapabilities.detect("Svala for Android TV") }
+    val capabilities by lazy { DeviceCapabilities.detect(clientName) }
 
     /** This device's name in the server's device lists. */
     val deviceName: String =
@@ -84,20 +80,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 reset(Screen.Profiles)
                 return@launch
             }
-            try {
-                user = a.me().user
-                catalog = Catalog(a)
-                reset(Screen.Home)
-            } catch (e: ApiException) {
-                // Signed out elsewhere (or expired): pick a profile again.
-                store.saveToken(null)
-                a.token = null
-                reset(Screen.Profiles)
-            } catch (e: Exception) {
-                // Server unreachable right now: let the person retry or change the address.
-                reset(Screen.Connect)
+            // Signed in: show Home straight away, from last time's copy if there is one, and
+            // check the session while Home loads a fresh copy (one round trip, not two in a row).
+            val snap = withIo { readSnapshot(snapshotFile) }
+            user = snap?.user
+            catalog = Catalog(a, snap?.user, snapshotFile, snap)
+            reset(Screen.Home)
+            val me = async { runCatching { a.me().user } }
+            me.await().onSuccess { u ->
+                if (u.id != snap?.user?.id) {
+                    // Not the profile the copy was for: start that profile's catalog afresh.
+                    user = u
+                    catalog = Catalog(a, u, snapshotFile)
+                }
+            }.onFailure { e ->
+                if (e is ApiException) {
+                    // Signed out elsewhere (or expired): pick a profile again.
+                    store.saveToken(null)
+                    a.token = null
+                    forget()
+                    reset(Screen.Profiles)
+                } else if (snap == null) {
+                    // Server unreachable and nothing to show: let the person retry or change
+                    // the address.
+                    reset(Screen.Connect)
+                }
+                // Unreachable with a copy: keep showing it (Home says it can't reach the server).
             }
         }
+    }
+
+    private suspend fun <T> withIo(f: () -> T): T =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f() }
+
+    /** Forgets the last profile's content, on disk too. */
+    private fun forget() {
+        user = null
+        catalog = null
+        snapshotFile.delete()
     }
 
     fun push(s: Screen) {
@@ -150,8 +170,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val s = a.signIn(SignInRequest(userId, secret, deviceName))
             a.token = s.token
             store.saveToken(s.token)
+            if (s.user.id != user?.id) snapshotFile.delete()
             user = s.user
-            catalog = Catalog(a)
+            catalog = Catalog(a, s.user, snapshotFile)
             homeTab = 0
             reset(Screen.Home)
             null
@@ -168,8 +189,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { a.signOut() }
             a.token = null
             store.saveToken(null)
-            user = null
-            catalog = null
+            forget()
             reset(Screen.Profiles)
         }
     }
