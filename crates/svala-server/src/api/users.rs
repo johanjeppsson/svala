@@ -126,6 +126,8 @@ pub struct User {
     pub has_password: bool,
     pub library_access: LibraryAccess,
     pub age_limit: AgeLimit,
+    /// When an episode ends, the apps offer the next one and play it after a short countdown.
+    pub autoplay_next: bool,
     /// RFC 3339 timestamp.
     pub created_at: String,
 }
@@ -154,6 +156,7 @@ pub async fn user_response(pool: &SqlitePool, u: &UserRow) -> ApiResult<User> {
             max_age: u.max_age,
             show_unrated: u.show_unrated,
         },
+        autoplay_next: u.autoplay_next,
         created_at: rfc3339(u.created_at),
     })
 }
@@ -226,6 +229,8 @@ pub struct CreateUserRequest {
     pub library_access: Option<LibraryAccess>,
     /// Defaults to no limit.
     pub age_limit: Option<AgeLimit>,
+    /// Defaults to on.
+    pub autoplay_next: Option<bool>,
 }
 
 /// Partial user update: only fields present are changed.
@@ -237,6 +242,7 @@ pub struct UpdateUserRequest {
     pub avatar_color: Option<AvatarColor>,
     pub library_access: Option<LibraryAccess>,
     pub age_limit: Option<AgeLimit>,
+    pub autoplay_next: Option<bool>,
 }
 
 /// New admin password.
@@ -340,6 +346,9 @@ pub async fn create_user(
     if let Some(l) = req.age_limit {
         accounts::set_age_limit(&s.pool, id, l.max_age, l.show_unrated).await?;
     }
+    if let Some(on) = req.autoplay_next {
+        accounts::set_autoplay_next(&s.pool, id, on).await?;
+    }
     let user = load_user(&s.pool, id).await?;
     Ok((
         StatusCode::CREATED,
@@ -438,6 +447,9 @@ pub async fn update_user(
     }
     if let Some(l) = req.age_limit {
         accounts::set_age_limit(&s.pool, id, l.max_age, l.show_unrated).await?;
+    }
+    if let Some(on) = req.autoplay_next {
+        accounts::set_autoplay_next(&s.pool, id, on).await?;
     }
     Ok(Json(
         user_response(&s.pool, &load_user(&s.pool, id).await?).await?,

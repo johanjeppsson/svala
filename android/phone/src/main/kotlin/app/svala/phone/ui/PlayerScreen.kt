@@ -9,14 +9,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -40,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -58,7 +62,9 @@ import app.svala.core.PlaybackPlan
 import app.svala.core.PlaybackPlanRequest
 import app.svala.core.Screen
 import app.svala.core.SvalaApi
+import app.svala.core.UpNext
 import app.svala.core.clock
+import app.svala.core.image
 import app.svala.core.label
 import app.svala.core.playingTitle
 import kotlinx.coroutines.delay
@@ -111,13 +117,25 @@ private fun ResumePrompt(item: Item, choose: (Double) -> Unit) {
 private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, startAt: Double) {
     val app = LocalApp.current
     val context = LocalContext.current
+    var upNext by remember { mutableStateOf<UpNext?>(null) }
     val pb = remember {
         Playback(context, api, item, initialPlan, startAt, app.capabilities, app.viewModelScope) {
-            // A film split over several files plays on into the next part.
-            val next = item.nextPartId
-            if (next != null) app.replace(Screen.Player(next)) else app.back()
+            val nextPart = item.nextPartId
+            val nextEpisode = item.nextEpisode
+            when {
+                // A film split over several files plays on into the next part.
+                nextPart != null -> app.replace(Screen.Player(nextPart))
+                nextEpisode != null -> upNext = UpNext(nextEpisode, item.seriesTitle, app.user?.autoplayNext ?: true)
+                else -> app.back()
+            }
         }
     }
+    LaunchedEffect(upNext) {
+        val u = upNext ?: return@LaunchedEffect
+        u.countdown { app.replace(Screen.Player(u.episode.id)) }
+    }
+    // Playing on (e.g. back into the credits) puts the offer away.
+    LaunchedEffect(pb.playing) { if (pb.playing) upNext = null }
     var controls by remember { mutableStateOf(true) }
     var tracks by remember { mutableStateOf(false) }
     // While dragging the seek bar: where it's being dragged to.
@@ -199,6 +217,37 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
                     Text(pb.plan.mode.label, color = Dim, fontSize = 12.sp)
                     Spacer(Modifier.width(16.dp))
                     Text(clock(duration), fontSize = 12.sp)
+                }
+            }
+        }
+        upNext?.let { u ->
+            Row(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(24.dp)
+                    .widthIn(max = 460.dp)
+                    .background(Panel, RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Art(
+                    api.image(u.episode.images.thumb ?: item.seriesImages?.backdrop, 400),
+                    "",
+                    Modifier.width(150.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(u.secondsLeft?.let { "Up next in $it s" } ?: "Up next", color = Dim, fontSize = 12.sp)
+                    Text(u.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { u.cancel(); app.replace(Screen.Player(u.episode.id)) }) { Text("Play now") }
+                        if (u.secondsLeft != null) {
+                            TextButton(onClick = { u.cancel() }) { Text("Cancel") }
+                        } else {
+                            TextButton(onClick = { app.back() }) { Text("Close") }
+                        }
+                    }
                 }
             }
         }

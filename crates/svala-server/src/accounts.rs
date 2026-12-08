@@ -92,6 +92,8 @@ pub struct UserRow {
     pub max_age: Option<i64>,
     /// With an age limit: also titles without an age rating.
     pub show_unrated: bool,
+    /// When an episode ends, play the next one after a countdown.
+    pub autoplay_next: bool,
     pub created_at: i64,
 }
 
@@ -110,7 +112,7 @@ impl UserRow {
 macro_rules! user_select {
     ($rest:literal) => {
         concat!(
-            "SELECT id, name, role, avatar_color, lock_kind, lock_hash, password_hash, all_libraries, max_age, show_unrated, created_at FROM users ",
+            "SELECT id, name, role, avatar_color, lock_kind, lock_hash, password_hash, all_libraries, max_age, show_unrated, autoplay_next, created_at FROM users ",
             $rest
         )
     };
@@ -229,6 +231,15 @@ pub async fn set_age_limit(
     sqlx::query("UPDATE users SET max_age = ?, show_unrated = ? WHERE id = ?")
         .bind(max_age)
         .bind(show_unrated)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_autoplay_next(pool: &SqlitePool, id: i64, on: bool) -> Result<()> {
+    sqlx::query("UPDATE users SET autoplay_next = ? WHERE id = ?")
+        .bind(on)
         .bind(id)
         .execute(pool)
         .await?;

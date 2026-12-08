@@ -27,6 +27,7 @@
   // '' is no limit (a select's value is a string).
   let maxAge = $state('');
   let showUnrated = $state(false);
+  let autoplayNext = $state(true);
   let changeLock = $state(false);
   let lock = $state<S['LockRequest']>({ kind: 'none' });
   let password = $state('');
@@ -54,6 +55,7 @@
     libraryIds = [...(u?.library_access.library_ids ?? [])];
     maxAge = u?.age_limit.max_age?.toString() ?? '';
     showUnrated = u?.age_limit.show_unrated ?? false;
+    autoplayNext = u?.autoplay_next ?? true;
     changeLock = !u;
     lock = { kind: 'none' };
     password = '';
@@ -75,7 +77,7 @@
       if (!editing) {
         await api(() =>
           client.POST('/api/v1/users', {
-            body: { name, role, avatar_color: color, lock, password: role === 'admin' ? password : null, library_access, age_limit },
+            body: { name, role, avatar_color: color, lock, password: role === 'admin' ? password : null, library_access, age_limit, autoplay_next: autoplayNext },
           }),
         );
         toast(`Added ${name}`);
@@ -84,7 +86,7 @@
         const path = { params: { path: { id } } };
         // A password must exist before someone can become an admin.
         if (password) await api(() => client.PUT('/api/v1/users/{id}/password', { ...path, body: { password } }));
-        await api(() => client.PATCH('/api/v1/users/{id}', { ...path, body: { name, role, avatar_color: color, library_access, age_limit } }));
+        await api(() => client.PATCH('/api/v1/users/{id}', { ...path, body: { name, role, avatar_color: color, library_access, age_limit, autoplay_next: autoplayNext } }));
         if (changeLock) await api(() => client.PUT('/api/v1/users/{id}/lock', { ...path, body: lock }));
         toast(`Saved ${name}`);
         if (id === session.me?.user.id) await refreshMe();
@@ -194,6 +196,8 @@
         <label class="check"><input type="checkbox" bind:checked={showUnrated} /> Also titles without an age rating</label>
       {/if}
     </div>
+
+    <label class="check"><input type="checkbox" bind:checked={autoplayNext} /> Play the next episode automatically</label>
 
     <div class="field">
       <span class="dim small">Sign-in lock</span>

@@ -5352,6 +5352,13 @@
               }
             ]
           },
+          "autoplay_next": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Defaults to on."
+          },
           "avatar_color": {
             "oneOf": [
               {
@@ -5864,6 +5871,17 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ItemKind"
+          },
+          "next_episode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NextEpisode",
+                "description": "For episodes: the episode to offer when this one ends (and its last part, if split).\nOnly filled in by `getItem`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "next_part_id": {
             "type": [
@@ -6617,6 +6635,43 @@
           },
           "mode": {
             "$ref": "#/components/schemas/PlaybackMode"
+          }
+        }
+      },
+      "NextEpisode": {
+        "type": "object",
+        "description": "The episode after another, for an \"Up next\" card.",
+        "required": [
+          "id",
+          "title",
+          "images"
+        ],
+        "properties": {
+          "episode_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Item id to play."
+          },
+          "images": {
+            "$ref": "#/components/schemas/Images",
+            "description": "The episode's own artwork (`thumb`)."
+          },
+          "season_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -7829,6 +7884,12 @@
               }
             ]
           },
+          "autoplay_next": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "avatar_color": {
             "oneOf": [
               {
@@ -7880,11 +7941,16 @@
           "has_password",
           "library_access",
           "age_limit",
+          "autoplay_next",
           "created_at"
         ],
         "properties": {
           "age_limit": {
             "$ref": "#/components/schemas/AgeLimit"
+          },
+          "autoplay_next": {
+            "type": "boolean",
+            "description": "When an episode ends, the apps offer the next one and play it after a short countdown."
           },
           "avatar_color": {
             "type": "string"
