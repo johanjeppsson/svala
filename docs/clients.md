@@ -28,8 +28,7 @@ Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
 | Password sign-in | ✅ | ❌ | TV: profiles with only a password can't sign in yet |
 | Switch profile / sign out | ✅ | ✅ | |
 | **Browsing** | | | |
-| Home: Continue watching, Next up | ✅ | ✅ | |
-| Home: a row per library | ✅ | ✅ | |
+| Home rows (Continue watching, Next up, a row per library) | ✅ | ✅ | from `GET /me/home`: the server picks and orders the rows |
 | A page per library (posters) | ✅ | ✅ | TV: as tabs on Home |
 | Search within a library | ❌ | ❌ | the API supports `q` |
 | Series page with seasons | ✅ | ✅ | |
@@ -44,6 +43,7 @@ Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
 | Subtitles | ✅ | 🟡 | TV: no "extracting subtitles…" status for embedded tracks yet |
 | Play next episode at the end | ❌ | ❌ | |
 | Shows how it's played (direct / converted) | ✅ | ✅ | |
+| Episodes without a real title show no name (not the series name twice) | ✅ | ✅ | |
 | **Your account** | | | |
 | Signed-in devices | ✅ | ❌ | |
 | **Admin** (libraries, jobs, users, identification, settings, dashboard) | ✅ | — | admin stays in the web app |

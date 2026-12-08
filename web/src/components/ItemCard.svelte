@@ -1,7 +1,7 @@
 <script lang="ts">
   // A landscape card for an episode or movie (Continue watching, Next up).
   import type { S } from '../lib/api/client';
-  import { epCode, fmtTime } from '../lib/format';
+  import { epCode, episodeName, fmtTime } from '../lib/format';
   import Art from './Art.svelte';
 
   let { item }: { item: S['Item'] } = $props();
@@ -20,7 +20,7 @@
   </Art>
   <div class="t">{item.series_title ?? item.title}</div>
   <div class="dim small">
-    {#if item.series_title}{epCode(item)} · {item.title}{:else}{item.year ?? ''}{/if}
+    {#if item.series_title}{epCode(item)}{episodeName(item) ? ` · ${episodeName(item)}` : ''}{:else}{item.year ?? ''}{/if}
     {#if d.position_seconds > 0 && item.duration_seconds} · {fmtTime(item.duration_seconds - d.position_seconds)} left{/if}
   </div>
 </a>

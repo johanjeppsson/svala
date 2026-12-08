@@ -283,3 +283,65 @@ async fn watch_state_is_per_user_and_respects_access() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn home_lists_rows_in_order_and_leaves_out_empty_ones() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    let app = app(&env, false).await;
+    let row_ids = |home: &Value| -> Vec<String> {
+        home["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let libs = json_call(&app, "GET", "/api/v1/libraries", None).await;
+    let lib_rows: Vec<String> = libs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| format!("library-{}", l["id"]))
+        .collect();
+
+    // Nothing watched: just a row per library, browsed by poster.
+    let home = json_call(&app, "GET", "/api/v1/me/home", None).await;
+    assert_eq!(row_ids(&home), lib_rows);
+    let row = &home["rows"][0];
+    assert_eq!(
+        (row["kind"].as_str(), row["style"].as_str()),
+        (Some("library"), Some("poster"))
+    );
+    assert_eq!(row["library_id"], libs["items"][0]["id"]);
+    let entries = row["entries"].as_array().unwrap();
+    assert!(!entries.is_empty());
+    assert!(
+        entries.iter().all(|e| e.as_object().unwrap().len() == 1
+            && (e["series"]["episode_count"].is_number() || e["item"]["kind"] == "movie")),
+        "each entry is either a series or an item: {entries:?}"
+    );
+
+    // Started something: continue watching comes first, with the item and its progress.
+    let ep = json_call(&app, "GET", "/api/v1/series", None).await["items"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let ep = json_call(&app, "GET", &format!("/api/v1/series/{ep}/episodes"), None).await["items"]
+        [0]["id"]
+        .as_i64()
+        .unwrap();
+    progress(&app, ep, 2.0).await;
+    let home = json_call(&app, "GET", "/api/v1/me/home?limit=5", None).await;
+    assert_eq!(row_ids(&home)[0], "continue_watching");
+    assert_eq!(home["rows"][0]["style"], "wide");
+    assert_eq!(home["rows"][0]["entries"][0]["item"]["id"], ep);
+    assert_eq!(
+        home["rows"][0]["entries"][0]["item"]["user_data"]["position_seconds"],
+        2.0
+    );
+
+    let (status, _) = call(&app, "GET", "/api/v1/me/home?limit=0", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

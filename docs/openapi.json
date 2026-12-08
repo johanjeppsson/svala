@@ -1680,6 +1680,67 @@
         ]
       }
     },
+    "/api/v1/me/home": {
+      "get": {
+        "tags": [
+          "watch"
+        ],
+        "summary": "The home screen for the signed-in profile.",
+        "operationId": "getHome",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most entries per row (1–50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Home"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/items/{id}/played": {
       "put": {
         "tags": [
@@ -5409,6 +5470,107 @@
           "provider_not_configured",
           "invalid_token",
           "provider_unavailable"
+        ]
+      },
+      "Home": {
+        "type": "object",
+        "description": "The rows of the home screen, in order. Clients show them as given.",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeRow"
+            }
+          }
+        }
+      },
+      "HomeEntry": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "item"
+            ],
+            "properties": {
+              "item": {
+                "$ref": "#/components/schemas/Item"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "series"
+            ],
+            "properties": {
+              "series": {
+                "$ref": "#/components/schemas/Series"
+              }
+            }
+          }
+        ],
+        "description": "A movie or episode to play, or a series to open. Exactly one field is set."
+      },
+      "HomeRow": {
+        "type": "object",
+        "description": "One row of the home screen. Empty rows are left out.",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "style",
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeEntry"
+            }
+          },
+          "id": {
+            "type": "string",
+            "description": "Stable key for this row (e.g. `continue_watching`, `library-3`), for keeping a client's\nplace when the home screen is loaded again.",
+            "example": "continue_watching"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HomeRowKind"
+          },
+          "library_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For library rows: the library, so the heading can lead to it."
+          },
+          "style": {
+            "$ref": "#/components/schemas/HomeRowStyle",
+            "description": "How the entries are best shown: wide stills for things to resume, posters to browse."
+          },
+          "title": {
+            "type": "string",
+            "description": "Heading to show.",
+            "example": "Continue watching"
+          }
+        }
+      },
+      "HomeRowKind": {
+        "type": "string",
+        "enum": [
+          "continue_watching",
+          "next_up",
+          "library"
+        ]
+      },
+      "HomeRowStyle": {
+        "type": "string",
+        "enum": [
+          "wide",
+          "poster"
         ]
       },
       "IdentifyRequest": {
