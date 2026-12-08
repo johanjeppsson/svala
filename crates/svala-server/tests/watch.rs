@@ -345,3 +345,97 @@ async fn home_lists_rows_in_order_and_leaves_out_empty_ones() {
     let (status, _) = call(&app, "GET", "/api/v1/me/home?limit=0", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn versions_are_listed_once_and_parts_play_as_one() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    // A second version of the episode, and a film split over two files.
+    let season = env
+        .root
+        .join("TV")
+        .join("Test Show (2020)")
+        .join("Season 01");
+    let src = season.join("Test.Show.S01E02.mkv");
+    std::fs::copy(&src, season.join("Test.Show.S01E02.Extended.mkv")).unwrap();
+    let coll = env.root.join("Movies").join("Collection");
+    std::fs::create_dir_all(&coll).unwrap();
+    std::fs::copy(&src, coll.join("Made.Up.Film.2003.cd1.mkv")).unwrap();
+    std::fs::copy(&src, coll.join("Made.Up.Film.2003.cd2.mkv")).unwrap();
+    std::fs::copy(&src, coll.join("Another.Film.2004.mkv")).unwrap();
+    scan::scan(&env.pool, &env.root.join("TV"), scan::LibKind::Tv, 2)
+        .await
+        .unwrap();
+    scan::scan(
+        &env.pool,
+        &env.root.join("Movies"),
+        scan::LibKind::Movies,
+        2,
+    )
+    .await
+    .unwrap();
+    let app = app(&env, false).await;
+
+    // One episode, with two versions sharing watch state.
+    let series = json_call(&app, "GET", "/api/v1/series", None).await["items"][0].clone();
+    assert_eq!(series["episode_count"], 1);
+    let sid = series["id"].as_i64().unwrap();
+    let eps = json_call(&app, "GET", &format!("/api/v1/series/{sid}/episodes"), None).await;
+    assert_eq!(eps["total"], 1);
+    let listed = eps["items"][0]["id"].as_i64().unwrap();
+    assert_eq!(
+        eps["items"][0]["versions"],
+        json!([]),
+        "lists leave versions out"
+    );
+    let item = json_call(&app, "GET", &format!("/api/v1/items/{listed}"), None).await;
+    let versions = item["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0]["id"], listed);
+    let other = versions[1]["id"].as_i64().unwrap();
+    progress(&app, other, 2.0).await;
+    let item = json_call(&app, "GET", &format!("/api/v1/items/{listed}"), None).await;
+    assert_eq!(item["user_data"]["position_seconds"], 2.0);
+    let cont = json_call(&app, "GET", "/api/v1/me/continue-watching", None).await;
+    assert_eq!(cont["total"], 1);
+    assert_eq!(cont["items"][0]["id"], listed);
+
+    // The two parts are one film; finishing part 1 moves on, finishing part 2 finishes it.
+    let movies = json_call(&app, "GET", "/api/v1/movies?q=Made", None).await;
+    assert_eq!(movies["total"], 1);
+    let film = &movies["items"][0];
+    assert_eq!(film["title"], "Made Up Film");
+    assert_eq!(film["part"], 1);
+    let (p1, p2) = (
+        film["id"].as_i64().unwrap(),
+        film["next_part_id"].as_i64().unwrap(),
+    );
+    let d = progress(&app, p1, 4.9).await;
+    assert_eq!(
+        (d["played"].as_bool(), d["position_seconds"].as_f64()),
+        (Some(false), Some(0.0))
+    );
+    let part2 = json_call(&app, "GET", &format!("/api/v1/items/{p2}"), None).await;
+    assert_eq!(
+        (part2["part"].as_i64(), part2["next_part_id"].as_i64()),
+        (Some(2), None)
+    );
+    progress(&app, p2, 2.0).await;
+    let cont = json_call(&app, "GET", "/api/v1/me/continue-watching", None).await;
+    assert!(
+        cont["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == p2)
+    );
+    progress(&app, p2, 4.9).await;
+    let film = json_call(&app, "GET", &format!("/api/v1/items/{p1}"), None).await;
+    assert_eq!(film["user_data"]["played"], true);
+    assert_eq!(
+        json_call(&app, "GET", "/api/v1/movies", None).await["total"],
+        3
+    );
+}

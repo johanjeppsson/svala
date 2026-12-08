@@ -117,7 +117,17 @@ data class Item(
     val userData: UserItemData,
     val images: Images,
     val seriesImages: Images? = null,
+    /** For a film split over several files: which part this is, from 1. */
+    val part: Long? = null,
+    /** The part to play when this one ends. */
+    val nextPartId: Long? = null,
+    /** Every version of the title when there are several (only from [SvalaApi.item]). */
+    val versions: List<ItemVersion> = emptyList(),
 )
+
+/** One version of a title (another cut, quality or copy). */
+@Serializable
+data class ItemVersion(val id: Long, val label: String, val fileName: String)
 
 /** What this device can play; the server decides how to deliver media from it. */
 @Serializable

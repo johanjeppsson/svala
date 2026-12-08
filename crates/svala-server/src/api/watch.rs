@@ -80,7 +80,7 @@ pub async fn report_progress(
     let duration = row.media().and_then(|m| m.duration);
     s.activity.progress(me.session.id, id, req.position_seconds);
     let st =
-        watch::report_progress(&s.pool, me.user.id, id, req.position_seconds, duration).await?;
+        watch::report_progress(&s.pool, me.user.id, &row, req.position_seconds, duration).await?;
     Ok(Json((&st).into()))
 }
 
@@ -100,9 +100,10 @@ pub async fn mark_played(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<UserItemData>> {
-    visible_item(&s, &me, id).await?;
+    let row = visible_item(&s, &me, id).await?;
+    let target = row.part_of.unwrap_or(row.state_id());
     Ok(Json(
-        (&watch::set_played(&s.pool, me.user.id, id, true).await?).into(),
+        (&watch::set_played(&s.pool, me.user.id, target, true).await?).into(),
     ))
 }
 
@@ -122,9 +123,10 @@ pub async fn mark_unplayed(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<UserItemData>> {
-    visible_item(&s, &me, id).await?;
+    let row = visible_item(&s, &me, id).await?;
+    let target = row.part_of.unwrap_or(row.state_id());
     Ok(Json(
-        (&watch::set_played(&s.pool, me.user.id, id, false).await?).into(),
+        (&watch::set_played(&s.pool, me.user.id, target, false).await?).into(),
     ))
 }
 

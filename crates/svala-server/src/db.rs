@@ -187,6 +187,22 @@ ALTER TABLE libraries ADD COLUMN metadata_language TEXT;
     r#"
 CREATE INDEX images_show ON images(show_id, season);
 "#,
+    // 11: several files of one title (see `versions`). `version_of`: another version (cut,
+    // quality, copy) of that item, which is the one listed and holds the watch state. `part_of`:
+    // a later part of a title split over files (cd1, cd2), whose first part is that item; `part`
+    // numbers them from 1.
+    r#"
+ALTER TABLE items ADD COLUMN version_of INTEGER REFERENCES items(id) ON DELETE SET NULL;
+ALTER TABLE items ADD COLUMN part_of INTEGER REFERENCES items(id) ON DELETE SET NULL;
+ALTER TABLE items ADD COLUMN part INTEGER;
+-- Partial, so that "listed" (both NULL, nearly every row) never picks these over better indexes.
+CREATE INDEX items_version ON items(version_of) WHERE version_of IS NOT NULL;
+CREATE INDEX items_part ON items(part_of, part) WHERE part_of IS NOT NULL;
+-- A series' listed episodes, for series lists and episode counts.
+CREATE INDEX items_show_listed ON items(show_id, season, episode) WHERE version_of IS NULL AND part_of IS NULL;
+-- Movies in title order, for movie lists.
+CREATE INDEX items_movies_listed ON items(title COLLATE NOCASE) WHERE kind = 'movie' AND version_of IS NULL AND part_of IS NULL;
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
@@ -199,6 +215,9 @@ pub async fn open(path: &Path) -> Result<SqlitePool> {
         .connect_with(opts)
         .await?;
     migrate(&pool).await?;
+    // Cheap, and makes sure versions are grouped even before the next scan (e.g. right after
+    // upgrading).
+    crate::versions::regroup(&pool).await?;
     Ok(pool)
 }
 
@@ -289,9 +308,24 @@ pub struct ItemRow {
     pub series_title: Option<String>,
     pub images: Option<String>,
     pub series_images: Option<String>,
+    pub version_of: Option<i64>,
+    pub part_of: Option<i64>,
+    pub part: Option<i64>,
+    /// The part to play after this one.
+    pub next_part: Option<i64>,
 }
 
 impl ItemRow {
+    /// The item whose watch state this file shares: the listed version, except for parts, which
+    /// keep their own position.
+    pub fn state_id(&self) -> i64 {
+        if self.part.is_some() {
+            self.id
+        } else {
+            self.version_of.unwrap_or(self.id)
+        }
+    }
+
     pub fn media(&self) -> Option<MediaInfo> {
         serde_json::from_str(self.media.as_deref()?).ok()
     }
@@ -302,10 +336,35 @@ impl ItemRow {
 
 macro_rules! item_cols {
     () => {
-        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error, library_id, (SELECT title FROM shows WHERE shows.id = items.show_id) AS series_title, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.item_id = items.id) AS images, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = items.show_id AND images.season IS NULL) AS series_images"
+        "id, kind, show_id, season, episode, title, year, plot, ids, path, size, mtime, media, sidecars, probe_error, library_id, (SELECT title FROM shows WHERE shows.id = items.show_id) AS series_title, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.item_id = items.id) AS images, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = items.show_id AND images.season IS NULL) AS series_images, version_of, part_of, part, (SELECT p.id FROM items p WHERE p.part_of = COALESCE(items.part_of, items.id) AND p.part > items.part ORDER BY p.part LIMIT 1) AS next_part"
     };
 }
 pub(crate) use item_cols;
+
+/// SQL condition keeping only listed items: one per title (no other versions, no later parts).
+macro_rules! listed {
+    ($alias:literal) => {
+        concat!(
+            " AND ",
+            $alias,
+            "version_of IS NULL AND ",
+            $alias,
+            "part_of IS NULL"
+        )
+    };
+}
+pub(crate) use listed;
+
+/// Columns of a `ShowRow` from `shows s`. Counts only listed episodes. Bind the user id.
+macro_rules! show_cols {
+    () => {
+        "s.id, s.title, s.year, s.plot, s.ids,
+         (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = s.id AND images.season IS NULL) AS images,
+         (SELECT COUNT(*) FROM items i WHERE i.show_id = s.id AND i.version_of IS NULL AND i.part_of IS NULL) AS episodes,
+         (SELECT COUNT(*) FROM items i JOIN user_item_state u ON u.item_id = i.id AND u.user_id = ? AND u.played
+          WHERE i.show_id = s.id AND i.version_of IS NULL AND i.part_of IS NULL) AS played_episodes"
+    };
+}
 
 /// What the files say about a show, movie or episode, kept separately per source.
 #[derive(Debug, Clone, Default)]
@@ -356,7 +415,8 @@ pub async fn refresh_display(pool: &SqlitePool, use_nfo: bool) -> Result<()> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(())
+    // Titles and matches decide which files are the same title.
+    crate::versions::regroup(pool).await
 }
 
 /// Updates the name sources of an existing file (when names are re-derived without probing).
@@ -556,12 +616,12 @@ pub async fn list_series(
 ) -> Result<(Vec<ShowRow>, i64)> {
     let pat = like(&p.q);
     let rows = sqlx::query_as(concat!(
-        "SELECT s.id, s.title, s.year, s.plot, s.ids, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = s.id AND images.season IS NULL) AS images, COUNT(i.id) AS episodes,
-         SUM(EXISTS(SELECT 1 FROM user_item_state u WHERE u.item_id = i.id AND u.user_id = ? AND u.played)) AS played_episodes
-         FROM shows s JOIN items i ON i.show_id = s.id
-         WHERE (? IS NULL OR s.title LIKE ? ESCAPE '\\') AND (? IS NULL OR s.library_id = ?)",
+        "SELECT ",
+        show_cols!(),
+        " FROM shows s WHERE EXISTS (SELECT 1 FROM items i WHERE i.show_id = s.id)
+         AND (? IS NULL OR s.title LIKE ? ESCAPE '\\') AND (? IS NULL OR s.library_id = ?)",
         visible!("s."),
-        " GROUP BY s.id ORDER BY s.title COLLATE NOCASE LIMIT ? OFFSET ?"
+        " ORDER BY s.title COLLATE NOCASE LIMIT ? OFFSET ?"
     ))
     .bind(a.user_id)
     .bind(&pat)
@@ -592,11 +652,10 @@ pub async fn list_series(
 
 pub async fn series(pool: &SqlitePool, id: i64, a: Access) -> Result<Option<ShowRow>> {
     Ok(sqlx::query_as(concat!(
-        "SELECT s.id, s.title, s.year, s.plot, s.ids, (SELECT json_group_object(kind, id || '?v=' || version) FROM images WHERE images.show_id = s.id AND images.season IS NULL) AS images, COUNT(i.id) AS episodes,
-         SUM(EXISTS(SELECT 1 FROM user_item_state u WHERE u.item_id = i.id AND u.user_id = ? AND u.played)) AS played_episodes
-         FROM shows s JOIN items i ON i.show_id = s.id WHERE s.id = ?",
-        visible!("s."),
-        " GROUP BY s.id"
+        "SELECT ",
+        show_cols!(),
+        " FROM shows s WHERE s.id = ? AND EXISTS (SELECT 1 FROM items i WHERE i.show_id = s.id)",
+        visible!("s.")
     ))
     .bind(a.user_id)
     .bind(id)
@@ -618,6 +677,7 @@ pub async fn list_episodes(
         item_cols!(),
         " FROM items WHERE show_id = ? AND (? IS NULL OR season = ?)",
         visible!(""),
+        listed!(""),
         " ORDER BY season IS NULL, season, episode, title LIMIT ? OFFSET ?"
     ))
     .bind(show_id)
@@ -631,7 +691,8 @@ pub async fn list_episodes(
     .await?;
     let total: i64 = sqlx::query_scalar(concat!(
         "SELECT COUNT(*) FROM items WHERE show_id = ? AND (? IS NULL OR season = ?)",
-        visible!("")
+        visible!(""),
+        listed!("")
     ))
     .bind(show_id)
     .bind(season)
@@ -656,6 +717,7 @@ pub async fn list_movies(
         " FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')
           AND (? IS NULL OR library_id = ?)",
         visible!(""),
+        listed!(""),
         " ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"
     ))
     .bind(&pat)
@@ -671,7 +733,8 @@ pub async fn list_movies(
     let total: i64 = sqlx::query_scalar(concat!(
         "SELECT COUNT(*) FROM items WHERE kind = 'movie' AND (? IS NULL OR title LIKE ? ESCAPE '\\')
          AND (? IS NULL OR library_id = ?)",
-        visible!("")
+        visible!(""),
+        listed!("")
     ))
     .bind(&pat)
     .bind(&pat)
@@ -696,6 +759,22 @@ pub async fn item(pool: &SqlitePool, id: i64, a: Access) -> Result<Option<ItemRo
     .bind(a.all)
     .bind(a.user_id)
     .fetch_optional(pool)
+    .await?)
+}
+
+/// The first files of every version of a listed item, the listed one first.
+pub async fn versions(pool: &SqlitePool, listed: i64, a: Access) -> Result<Vec<ItemRow>> {
+    Ok(sqlx::query_as(concat!(
+        "SELECT ",
+        item_cols!(),
+        " FROM items WHERE (id = ?1 OR version_of = ?1) AND part_of IS NULL",
+        visible!(""),
+        " ORDER BY version_of IS NOT NULL, id"
+    ))
+    .bind(listed)
+    .bind(a.all)
+    .bind(a.user_id)
+    .fetch_all(pool)
     .await?)
 }
 

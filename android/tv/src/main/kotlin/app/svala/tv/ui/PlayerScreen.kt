@@ -66,6 +66,7 @@ import app.svala.core.PlaybackPlan
 import app.svala.core.PlaybackPlanRequest
 import app.svala.core.SeekMethod
 import app.svala.core.SvalaApi
+import app.svala.tv.Screen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -123,7 +124,7 @@ private fun title(i: Item) =
     if (i.kind == ItemKind.Episode) {
         listOfNotNull(i.seriesTitle, epCode(i.seasonNumber, i.episodeNumber), i.episodeName()).joinToString(" · ")
     } else {
-        i.title
+        listOfNotNull(i.title, i.part?.let { "Part $it" }).joinToString(" · ")
     }
 
 private fun withParam(url: String, key: String, value: String) =
@@ -247,7 +248,9 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) {
                     report(duration)
-                    app.back()
+                    // A film split over several files plays on into the next part.
+                    val next = item.nextPartId
+                    if (next != null) app.replace(Screen.Player(next)) else app.back()
                 }
             }
             override fun onPlayerError(e: PlaybackException) {

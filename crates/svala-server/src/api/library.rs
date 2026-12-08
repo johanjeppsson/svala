@@ -183,6 +183,25 @@ pub struct Item {
     /// For episodes: the series' artwork, e.g. for a poster or backdrop when the episode has
     /// no thumb.
     pub series_images: Option<Images>,
+    /// For a title split over several files (`cd1`, `cd2`): which part this is, from 1. Lists
+    /// show the first part only.
+    pub part: Option<i64>,
+    /// The part to play when this one ends.
+    pub next_part_id: Option<i64>,
+    /// Every version of this title (other cuts, qualities or copies, listed once as the best of
+    /// them), this one included, when there is more than one. Watch state is shared between
+    /// them. Only filled in by `getItem`; empty in lists.
+    pub versions: Vec<ItemVersion>,
+}
+
+/// One version of a title, to choose which file to play.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ItemVersion {
+    /// Item id to play.
+    pub id: i64,
+    /// Short description for a picker, e.g. `1080p HEVC · 4.2 GB`.
+    pub label: String,
+    pub file_name: String,
 }
 
 /// A user's watch state for an item.
@@ -214,11 +233,11 @@ pub async fn with_user_data(
     user_id: i64,
     rows: &[db::ItemRow],
 ) -> ApiResult<Vec<Item>> {
-    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let ids: Vec<i64> = rows.iter().map(|r| r.state_id()).collect();
     let states = crate::watch::states(&s.pool, user_id, &ids).await?;
     Ok(rows
         .iter()
-        .map(|r| Item::new(r, states.get(&r.id).cloned().unwrap_or_default()))
+        .map(|r| Item::new(r, states.get(&r.state_id()).cloned().unwrap_or_default()))
         .collect())
 }
 
@@ -262,6 +281,9 @@ impl Item {
             series_images: r
                 .show_id
                 .map(|_| Images::from_json(r.series_images.as_deref())),
+            part: r.part,
+            next_part_id: r.next_part,
+            versions: vec![],
         }
     }
 }
@@ -403,6 +425,52 @@ pub async fn get_item(
     let row = db::item(&s.pool, id, me.access())
         .await?
         .ok_or_else(|| ApiError::not_found(format!("Item {id} does not exist.")))?;
-    let state = crate::watch::state(&s.pool, me.user.id, row.id).await?;
-    Ok(Json(Item::new(&row, state)))
+    let state = crate::watch::state(&s.pool, me.user.id, row.state_id()).await?;
+    let mut item = Item::new(&row, state);
+    item.versions = versions(&s, &row, me.access()).await?;
+    Ok(Json(item))
+}
+
+/// The versions of an item's title, the listed one first, if there are several.
+async fn versions(s: &AppState, row: &db::ItemRow, a: db::Access) -> ApiResult<Vec<ItemVersion>> {
+    // A later part belongs to its first part's version.
+    let head = match row.part_of {
+        Some(first) => match db::item(&s.pool, first, a).await? {
+            Some(r) => r,
+            None => return Ok(vec![]),
+        },
+        None => row.clone(),
+    };
+    let listed = head.version_of.unwrap_or(head.id);
+    let rows = db::versions(&s.pool, listed, a).await?;
+    if rows.len() < 2 {
+        return Ok(vec![]);
+    }
+    let mut out: Vec<ItemVersion> = rows
+        .iter()
+        .map(|r| {
+            let media = r.media();
+            let mut label = vec![];
+            if let Some(v) = media.as_ref().and_then(|m| m.video.as_ref()) {
+                label.push(format!("{}p {}", v.height, v.codec.to_uppercase()));
+            }
+            label.push(format!("{:.1} GB", r.size as f64 / 1e9));
+            ItemVersion {
+                id: r.id,
+                label: label.join(" · "),
+                file_name: PathBuf::from(&r.path)
+                    .file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            }
+        })
+        .collect();
+    // Versions that look the same by quality and size are told apart by file name.
+    let labels: Vec<String> = out.iter().map(|v| v.label.clone()).collect();
+    for v in &mut out {
+        if labels.iter().filter(|l| **l == v.label).count() > 1 {
+            v.label = format!("{} · {}", v.label, v.file_name);
+        }
+    }
+    Ok(out)
 }

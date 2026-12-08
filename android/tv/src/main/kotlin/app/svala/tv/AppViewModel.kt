@@ -95,6 +95,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         stack.add(s)
     }
 
+    /** Swaps the current screen, e.g. the player moving on to the next part of a film. */
+    fun replace(s: Screen) {
+        stack[stack.lastIndex] = s
+    }
+
     /** Back: false when there's nowhere to go back to (the app should close). */
     fun back(): Boolean {
         if (stack.size <= 1) return false

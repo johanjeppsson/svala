@@ -3,13 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
 
 use anyhow::Result;
 use futures_util::StreamExt;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tracing::{info, warn};
@@ -64,8 +63,6 @@ fn own_folder(path: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return true;
     };
-    static PART: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)[ ._-]*(?:cd|part|pt|disc|disk)[ ._-]*\d+$").unwrap());
     let titles: HashSet<String> = entries
         .flatten()
         .map(|e| e.path())
@@ -74,8 +71,10 @@ fn own_folder(path: &Path) -> bool {
                 .is_some_and(|e| VIDEO_EXT.contains(&e.to_string_lossy().to_lowercase().as_str()))
         })
         .filter_map(|p| {
-            p.file_stem()
-                .map(|s| PART.replace(&s.to_string_lossy(), "").into_owned())
+            p.file_stem().map(|s| {
+                let s = s.to_string_lossy();
+                names::part(&s).map_or_else(|| s.into_owned(), |(rest, _)| rest)
+            })
         })
         .collect();
     titles.len() <= 1
@@ -249,7 +248,7 @@ fn show_folder(root: &Path, file: &Path) -> PathBuf {
 
 /// Bump to re-derive every file's names on the next scan (without re-probing), after changing
 /// how names are parsed.
-const NAMES_VERSION: i64 = 2;
+const NAMES_VERSION: i64 = 3;
 
 fn nfo_json(n: Option<nfo::Nfo>) -> Option<String> {
     n.and_then(|n| serde_json::to_string(&n).ok())
@@ -304,7 +303,10 @@ fn file_sources(kind: LibKind, root: &Path, path: &Path) -> db::Sources {
                 .filter(|p| *p != root && own_folder(path))
                 .and_then(|p| p.file_name())
                 .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| stem.clone());
+                // A part of a film split over several files (`cd1`) is named without the marker.
+                .unwrap_or_else(|| {
+                    names::part(&stem).map_or_else(|| stem.clone(), |(rest, _)| rest)
+                });
             let (file_title, file_year) = names::title_year(&raw);
             let mut ids = names::ids(&stem);
             ids.extend(names::ids(&raw));

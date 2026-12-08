@@ -6,7 +6,7 @@ use anyhow::Result;
 use sqlx::{FromRow, SqlitePool};
 
 use crate::accounts::now;
-use crate::db::{Access, ItemRow, ListParams, item_cols, visible};
+use crate::db::{Access, ItemRow, ListParams, item_cols, listed, visible};
 
 /// Reaching this fraction of the duration marks an item played (credits are usually skipped).
 pub const PLAYED_FRACTION: f64 = 0.9;
@@ -99,20 +99,34 @@ pub fn apply_progress(prev: &StateRow, position: f64, duration: Option<f64>, at:
     s
 }
 
+/// Progress on a file: kept on the version that holds the watch state (see
+/// [`ItemRow::state_id`]). Finishing a part that has more after it isn't finishing the title: its
+/// position just resets. Finishing the last part marks the whole title played.
 pub async fn report_progress(
     pool: &SqlitePool,
     user_id: i64,
-    item_id: i64,
+    item: &ItemRow,
     position: f64,
     duration: Option<f64>,
 ) -> Result<StateRow> {
-    let s = apply_progress(
-        &state(pool, user_id, item_id).await?,
-        position,
-        duration,
-        now(),
-    );
+    let prev = state(pool, user_id, item.state_id()).await?;
+    let finished = duration.is_some_and(|d| d > 0.0 && position >= d * PLAYED_FRACTION);
+    let s = if finished && item.next_part.is_some() {
+        StateRow {
+            position_seconds: 0.0,
+            last_played_at: Some(now()),
+            ..prev
+        }
+    } else {
+        apply_progress(&prev, position, duration, now())
+    };
     save(pool, user_id, &s).await?;
+    if finished
+        && item.next_part.is_none()
+        && let Some(first) = item.part_of
+    {
+        set_played(pool, user_id, first, true).await?;
+    }
     Ok(s)
 }
 
@@ -148,6 +162,7 @@ pub async fn set_series_played(
             "INSERT INTO user_item_state (user_id, item_id, position_seconds, played, play_count, last_played_at)
              SELECT ?, id, 0, 1, 1, ? FROM items WHERE show_id = ?",
             visible!(""),
+            listed!(""),
             " ON CONFLICT(user_id, item_id) DO UPDATE SET
                play_count = user_item_state.play_count + (1 - user_item_state.played),
                played = 1, position_seconds = 0,
@@ -188,7 +203,7 @@ pub async fn continue_watching(
         "SELECT ",
         item_cols!(),
         " FROM items JOIN user_item_state u ON u.item_id = items.id
-         WHERE u.user_id = ? AND u.position_seconds > 0",
+         WHERE u.user_id = ? AND u.position_seconds > 0 AND items.version_of IS NULL",
         visible!("items."),
         " ORDER BY u.last_played_at DESC LIMIT ? OFFSET ?"
     ))
@@ -201,7 +216,7 @@ pub async fn continue_watching(
     .await?;
     let total = sqlx::query_scalar(concat!(
         "SELECT COUNT(*) FROM items JOIN user_item_state u ON u.item_id = items.id
-         WHERE u.user_id = ? AND u.position_seconds > 0",
+         WHERE u.user_id = ? AND u.position_seconds > 0 AND items.version_of IS NULL",
         visible!("items.")
     ))
     .bind(a.user_id)
@@ -226,6 +241,7 @@ pub async fn next_up(pool: &SqlitePool, a: Access, p: &ListParams) -> Result<(Ve
            FROM user_item_state u JOIN items ON items.id = u.item_id
            WHERE u.user_id = ? AND u.played AND items.show_id IS NOT NULL",
         visible!("items."),
+        listed!("items."),
         ") WHERE rn = 1 ORDER BY at DESC"
     ))
     .bind(a.user_id)
@@ -242,6 +258,7 @@ pub async fn next_up(pool: &SqlitePool, a: Access, p: &ListParams) -> Result<(Ve
             " FROM items WHERE show_id = ? AND (COALESCE(season, 0), COALESCE(episode, 0)) > (?, ?)
              AND NOT EXISTS (SELECT 1 FROM user_item_state u WHERE u.item_id = items.id AND u.user_id = ? AND u.played)",
             visible!("items."),
+            listed!("items."),
             " ORDER BY season, episode LIMIT 1"
         ))
         .bind(show_id)
