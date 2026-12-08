@@ -509,3 +509,103 @@ async fn hidden_items_leave_continue_watching_and_next_up_until_played_again() {
     let (status, _) = call(&app, "PUT", "/api/v1/me/items/999999/hidden", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn an_episode_knows_the_next_one() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    more_episodes(&env).await;
+    // Two specials, which follow each other but never lead into or out of the regular seasons.
+    let show = env.root.join("TV").join("Test Show (2020)");
+    let src = show.join("Season 01").join("Test.Show.S01E02.mkv");
+    std::fs::create_dir_all(show.join("Season 00")).unwrap();
+    std::fs::copy(&src, show.join("Season 00").join("Test.Show.S00E01.mkv")).unwrap();
+    std::fs::copy(&src, show.join("Season 00").join("Test.Show.S00E02.mkv")).unwrap();
+    scan::scan(&env.pool, &env.root.join("TV"), scan::LibKind::Tv, 2)
+        .await
+        .unwrap();
+    let app = app(&env, false).await;
+
+    let series = json_call(&app, "GET", "/api/v1/series", None).await["items"][0]["id"].clone();
+    let episodes = json_call(
+        &app,
+        "GET",
+        &format!("/api/v1/series/{series}/episodes"),
+        None,
+    )
+    .await;
+    let id_of = |s: i64, e: i64| {
+        episodes["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["season_number"] == s && i["episode_number"] == e)
+            .unwrap_or_else(|| panic!("S{s}E{e} is listed"))["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let next_of = async |s: i64, e: i64| {
+        let item = json_call(&app, "GET", &format!("/api/v1/items/{}", id_of(s, e)), None).await;
+        let n = &item["next_episode"];
+        if n.is_null() {
+            None
+        } else {
+            assert_eq!(
+                n["id"].as_i64(),
+                Some(id_of(
+                    n["season_number"].as_i64().unwrap(),
+                    n["episode_number"].as_i64().unwrap()
+                ))
+            );
+            Some((
+                n["season_number"].as_i64().unwrap(),
+                n["episode_number"].as_i64().unwrap(),
+            ))
+        }
+    };
+    assert_eq!(next_of(1, 1).await, Some((1, 2)));
+    assert_eq!(next_of(1, 3).await, Some((2, 1)), "on into the next season");
+    assert_eq!(next_of(2, 1).await, None, "the last episode has none");
+    assert_eq!(next_of(0, 1).await, Some((0, 2)));
+    assert_eq!(
+        next_of(0, 2).await,
+        None,
+        "specials don't lead into season 1"
+    );
+
+    // Movies have none.
+    let movie = json_call(&app, "GET", "/api/v1/movies", None).await["items"][0]["id"].clone();
+    let movie = json_call(&app, "GET", &format!("/api/v1/items/{movie}"), None).await;
+    assert!(movie["next_episode"].is_null());
+}
+
+#[tokio::test]
+async fn playing_the_next_episode_is_a_profile_setting() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let env = setup().await;
+    let app = app(&env, false).await;
+    let me = json_call(&app, "GET", "/api/v1/me", None).await;
+    assert_eq!(me["user"]["autoplay_next"], true, "on by default");
+
+    let kid = json_call(
+        &app,
+        "POST",
+        "/api/v1/users",
+        Some(json!({ "name": "Kid", "role": "member", "autoplay_next": false })),
+    )
+    .await;
+    assert_eq!(kid["autoplay_next"], false);
+    let id = kid["id"].as_i64().unwrap();
+    let kid = json_call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/users/{id}"),
+        Some(json!({ "autoplay_next": true })),
+    )
+    .await;
+    assert_eq!(kid["autoplay_next"], true);
+}

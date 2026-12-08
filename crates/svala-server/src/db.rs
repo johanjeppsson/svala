@@ -216,6 +216,10 @@ ALTER TABLE items ADD COLUMN age INTEGER;
 ALTER TABLE users ADD COLUMN max_age INTEGER;
 ALTER TABLE users ADD COLUMN show_unrated INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 14: when an episode ends, offer the next one and play it after a countdown (on by default).
+    r#"
+ALTER TABLE users ADD COLUMN autoplay_next INTEGER NOT NULL DEFAULT 1;
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
@@ -791,6 +795,29 @@ pub async fn item(pool: &SqlitePool, id: i64, a: Access) -> Result<Option<ItemRo
         visible!("")
     ))
     .bind(id)
+    .bind(a.all)
+    .bind(a.user_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// The episode after `row` in its series (listed copies only, so the best version), staying among
+/// specials (season 0) or among regular seasons, whichever `row` is in.
+pub async fn next_episode(pool: &SqlitePool, row: &ItemRow, a: Access) -> Result<Option<ItemRow>> {
+    let (Some(show), Some(season), Some(episode)) = (row.show_id, row.season, row.episode) else {
+        return Ok(None);
+    };
+    Ok(sqlx::query_as(concat!(
+        "SELECT ",
+        item_cols!(),
+        " FROM items WHERE show_id = ?1 AND version_of IS NULL AND part_of IS NULL",
+        " AND (season > ?2 OR (season = ?2 AND episode > ?3)) AND (season > 0) = (?2 > 0)",
+        visible!(""),
+        " ORDER BY season, episode LIMIT 1"
+    ))
+    .bind(show)
+    .bind(season)
+    .bind(episode)
     .bind(a.all)
     .bind(a.user_id)
     .fetch_optional(pool)

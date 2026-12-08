@@ -226,6 +226,9 @@ pub struct Item {
     pub part: Option<i64>,
     /// The part to play when this one ends.
     pub next_part_id: Option<i64>,
+    /// For episodes: the episode to offer when this one ends (and its last part, if split).
+    /// Only filled in by `getItem`.
+    pub next_episode: Option<NextEpisode>,
     /// From the metadata provider (TMDB), once identified, e.g. `["Comedy", "Family"]`. Empty for
     /// episodes (see the series).
     pub genres: Vec<String>,
@@ -238,6 +241,18 @@ pub struct Item {
     /// them), this one included, when there is more than one. Watch state is shared between
     /// them. Only filled in by `getItem`; empty in lists.
     pub versions: Vec<ItemVersion>,
+}
+
+/// The episode after another, for an "Up next" card.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct NextEpisode {
+    /// Item id to play.
+    pub id: i64,
+    pub title: String,
+    pub season_number: Option<i64>,
+    pub episode_number: Option<i64>,
+    /// The episode's own artwork (`thumb`).
+    pub images: Images,
 }
 
 /// One version of a title, to choose which file to play.
@@ -329,6 +344,7 @@ impl Item {
                 .map(|_| Images::from_json(r.series_images.as_deref())),
             part: r.part,
             next_part_id: r.next_part,
+            next_episode: None,
             genres: genres(r.genres.as_deref()),
             rating: rating(r.rating),
             age_rating: age_rating(r.certification.as_deref()),
@@ -477,6 +493,15 @@ pub async fn get_item(
     let state = crate::watch::state(&s.pool, me.user.id, row.state_id()).await?;
     let mut item = Item::new(&row, state);
     item.versions = versions(&s, &row, me.access()).await?;
+    item.next_episode = db::next_episode(&s.pool, &row, me.access())
+        .await?
+        .map(|n| NextEpisode {
+            id: n.id,
+            title: n.title.clone(),
+            season_number: n.season,
+            episode_number: n.episode,
+            images: Images::from_json(n.images.as_deref()),
+        });
     Ok(Json(item))
 }
 

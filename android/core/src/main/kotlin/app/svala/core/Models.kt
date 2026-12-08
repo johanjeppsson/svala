@@ -53,7 +53,14 @@ sealed interface Secret {
 data class SignInRequest(val userId: Long, val secret: Secret? = null, val deviceName: String? = null)
 
 @Serializable
-data class User(val id: Long, val name: String, val avatarColor: String, val role: String)
+data class User(
+    val id: Long,
+    val name: String,
+    val avatarColor: String,
+    val role: String,
+    /** When an episode ends, play the next one after a countdown. */
+    val autoplayNext: Boolean = true,
+)
 
 @Serializable
 data class Session(val token: String, val user: User, val expiresAt: String)
@@ -139,6 +146,18 @@ data class Item(
     val ageRating: String? = null,
     /** Every version of the title when there are several (only from [SvalaApi.item]). */
     val versions: List<ItemVersion> = emptyList(),
+    /** For episodes: the one to offer when this ends (only from [SvalaApi.item]). */
+    val nextEpisode: NextEpisode? = null,
+)
+
+/** The episode after another, for the "Up next" card. */
+@Serializable
+data class NextEpisode(
+    val id: Long,
+    val title: String,
+    val seasonNumber: Long? = null,
+    val episodeNumber: Long? = null,
+    val images: Images = Images(),
 )
 
 /** One version of a title (another cut, quality or copy). */

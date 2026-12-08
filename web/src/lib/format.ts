@@ -12,7 +12,7 @@ export function videoLabel(v: S['VideoInfo'] | null | undefined) {
   return `${codec}${v.bit_depth > 8 ? ` ${v.bit_depth}-bit` : ''} ${v.height}p`;
 }
 
-export const epCode = (i: S['Item']) =>
+export const epCode = (i: { season_number?: number | null; episode_number?: number | null }) =>
   i.season_number != null ? `S${i.season_number}E${i.episode_number ?? '?'}` : '';
 
 export function ago(rfc3339: string | null | undefined) {

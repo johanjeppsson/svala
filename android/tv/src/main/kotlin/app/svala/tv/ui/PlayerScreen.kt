@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -35,6 +38,7 @@ import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewModelScope
@@ -47,13 +51,15 @@ import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import app.svala.core.Item
 import app.svala.core.Playback
-import app.svala.core.clock
-import app.svala.core.label
-import app.svala.core.playingTitle
 import app.svala.core.PlaybackPlan
 import app.svala.core.PlaybackPlanRequest
-import app.svala.core.SvalaApi
 import app.svala.core.Screen
+import app.svala.core.SvalaApi
+import app.svala.core.UpNext
+import app.svala.core.clock
+import app.svala.core.image
+import app.svala.core.label
+import app.svala.core.playingTitle
 import kotlinx.coroutines.delay
 
 /** Plays an item: asks where to start, then plays with D-pad controls. */
@@ -110,12 +116,22 @@ private fun ResumePrompt(item: Item, choose: (Double) -> Unit) {
 private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, startAt: Double) {
     val app = LocalApp.current
     val context = LocalContext.current
+    var upNext by remember { mutableStateOf<UpNext?>(null) }
     val pb = remember {
         Playback(context, api, item, initialPlan, startAt, app.capabilities, app.viewModelScope) {
-            // A film split over several files plays on into the next part.
-            val next = item.nextPartId
-            if (next != null) app.replace(Screen.Player(next)) else app.back()
+            val nextPart = item.nextPartId
+            val nextEpisode = item.nextEpisode
+            when {
+                // A film split over several files plays on into the next part.
+                nextPart != null -> app.replace(Screen.Player(nextPart))
+                nextEpisode != null -> upNext = UpNext(nextEpisode, item.seriesTitle, app.user?.autoplayNext ?: true)
+                else -> app.back()
+            }
         }
+    }
+    LaunchedEffect(upNext) {
+        val u = upNext ?: return@LaunchedEffect
+        u.countdown { app.replace(Screen.Player(u.episode.id)) }
     }
     val player = pb.player
     var overlay by remember { mutableStateOf(true) }
@@ -160,7 +176,7 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
             .background(Color.Black)
             .focusRequester(focus)
             .onPreviewKeyEvent { e ->
-                if (menu || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (menu || upNext != null || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val fast = e.nativeKeyEvent.repeatCount > 4
                 when (e.key) {
                     Key.DirectionLeft -> nudge(if (fast) -30.0 else -10.0)
@@ -221,6 +237,15 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
                 }
             }
         }
+        upNext?.let { u ->
+            UpNextCard(
+                u,
+                image = api.image(u.episode.images.thumb ?: item.seriesImages?.backdrop, 480),
+                onPlay = { u.cancel(); app.replace(Screen.Player(u.episode.id)) },
+                onClose = { app.back() },
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
+        }
         if (menu) {
             TrackMenu(
                 plan = plan,
@@ -271,6 +296,36 @@ private fun TrackMenu(
                     headlineContent = { Text(s.label) },
                     supportingContent = s.unavailableReason?.let { r -> { Text(r) } },
                 )
+            }
+        }
+    }
+}
+
+/** At the end of an episode: the next one, with "Play now" focused so OK plays it at once. */
+@Composable
+private fun UpNextCard(u: UpNext, image: String?, onPlay: () -> Unit, onClose: () -> Unit, modifier: Modifier) {
+    val play = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { play.requestFocus() } }
+    Row(
+        modifier
+            .padding(48.dp)
+            .width(620.dp)
+            .background(Background.copy(alpha = 0.95f), RoundedCornerShape(16.dp))
+            .padding(20.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Art(image, "", Modifier.width(220.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(u.secondsLeft?.let { "Up next in $it s" } ?: "Up next", color = Dim)
+            Text(u.label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = onPlay, modifier = Modifier.focusRequester(play)) { Text("Play now") }
+                if (u.secondsLeft != null) {
+                    OutlinedButton(onClick = { u.cancel() }) { Text("Cancel") }
+                } else {
+                    OutlinedButton(onClick = onClose) { Text("Close") }
+                }
             }
         }
     }

@@ -5,7 +5,7 @@
   import { CAPS } from '../lib/caps';
   import { epCode, episodeName, fmtTime, genresAndRating, videoLabel } from '../lib/format';
   import IdentifyDialog from '../components/IdentifyDialog.svelte';
-  import { isAdmin } from '../lib/session.svelte';
+  import { isAdmin, session } from '../lib/session.svelte';
   import { navigate } from '../lib/router.svelte';
 
   let { id }: { id: number } = $props();
@@ -26,6 +26,30 @@
   let lastReport = 0;
 
   const position = () => offset + (video?.currentTime ?? 0);
+
+  // ---- Up next: when an episode ends, offer the next one and, if the profile wants it, play it
+  // after a countdown.
+  const UP_NEXT_SECONDS = 10;
+  let upNext = $state<S['NextEpisode'] | null>(null);
+  let countdown = $state<number | null>(null);
+  let ticker: ReturnType<typeof setInterval> | undefined;
+  function offerNext(n: S['NextEpisode']) {
+    upNext = n;
+    if (session.me?.user.autoplay_next === false) return;
+    countdown = UP_NEXT_SECONDS;
+    ticker = setInterval(() => {
+      if (countdown !== null && --countdown <= 0) playNext();
+    }, 1000);
+  }
+  function cancelNext() {
+    clearInterval(ticker);
+    countdown = null;
+  }
+  function playNext() {
+    cancelNext();
+    if (upNext) navigate(`/play/${upNext.id}`, true);
+  }
+  onDestroy(cancelNext);
 
   // ---- Progress reporting: every 10 s while playing, on pause/end, and when leaving. Only once
   // playback has really started, so opening and backing out doesn't clobber the resume point.
@@ -152,8 +176,27 @@
             report(true, plan?.duration_seconds ?? position());
             // A film split over several files plays on into the next part.
             if (item?.next_part_id) navigate(`/play/${item.next_part_id}`, true);
+            else if (item?.next_episode) offerNext(item.next_episode);
+          }}
+          onplay={() => {
+            // Watching on (e.g. rewinding to the credits) puts the offer away.
+            cancelNext();
+            upNext = null;
           }}
         ></video>
+        {#if upNext}
+          <div class="upnext" role="dialog" aria-label="Up next">
+            {#if upNext.images.thumb}<img src={sized(upNext.images.thumb, 400)} alt="" />{/if}
+            <div class="stack">
+              <div class="dim small">{countdown !== null ? `Up next in ${countdown} s` : 'Up next'}</div>
+              <b>{[epCode(upNext), episodeName(upNext)].filter(Boolean).join(' · ')}</b>
+              <div class="row">
+                <button onclick={playNext}>Play now</button>
+                {#if countdown !== null}<button class="ghost" onclick={cancelNext}>Cancel</button>{/if}
+              </div>
+            </div>
+          </div>
+        {/if}
         {#if plan.seek_method === 'restart'}
           <div class="scrub">
             <span>{fmtTime(currentTime)}</span>
@@ -177,8 +220,7 @@
           </div>
         {/if}
         <h2 class="title">
-          {#if item.series_title}<a href="/series/{item.series_id}">{item.series_title}</a> · {epCode(item)}{#if episodeName(item)}
-              · {episodeName(item)}{/if}{:else}{item.title}{#if item.part}<span class="dim"> · Part {item.part}</span>{/if}{/if}
+          {#if item.series_title}<a href="/series/{item.series_id}">{item.series_title}</a> · {epCode(item)}{#if episodeName(item)}{' · '}{episodeName(item)}{/if}{:else}{item.title}{#if item.part}<span class="dim"> · Part {item.part}</span>{/if}{/if}
           {#if item.kind === 'movie' && isAdmin()}
             <button class="ghost small" type="button" onclick={() => (identifying = true)}>Identify…</button>
           {/if}
@@ -262,6 +304,9 @@
 <style>
   .player { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; margin-top: 12px; }
   @media (max-width: 1000px) { .player { grid-template-columns: 1fr; } }
+  .upnext { display: flex; gap: 14px; align-items: center; margin-top: 10px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+  .upnext img { width: 160px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; }
+  .upnext .row { display: flex; gap: 8px; margin-top: 6px; }
   video { width: 100%; background: #000; border-radius: var(--radius); max-height: 74vh; }
   .scrub { display: flex; gap: 12px; align-items: center; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 8px; }
   .scrub input { flex: 1; accent-color: var(--accent); }
