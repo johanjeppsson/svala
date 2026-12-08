@@ -28,6 +28,18 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.tv.material3.FilterChip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -210,6 +222,7 @@ private fun MoviePoster(api: SvalaApi, m: Item, place: String) {
     )
 }
 
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 private fun LibraryGrid(api: SvalaApi, catalog: Catalog, lib: Library) {
     LaunchedEffect(lib.id) { catalog.refreshLibrary(lib) }
@@ -223,6 +236,12 @@ private fun LibraryGrid(api: SvalaApi, catalog: Catalog, lib: Library) {
         Text("Nothing in ${lib.name} yet.", color = Dim, modifier = Modifier.padding(48.dp))
         return
     }
+    var filter by rememberSaveable(lib.id) { mutableStateOf("") }
+    var genre by rememberSaveable(lib.id) { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    val genres = remember(content, genre) { content.genres(genre) }
+    val shown = content.filtered(filter, genre)
+    if (searching) SearchDialog(lib.name, filter, onChange = { filter = it }, onDone = { searching = false })
     // One scroll position per library, kept while visiting a series or playing.
     val state = rememberSaveable(lib.id, saver = LazyGridState.Saver) { LazyGridState() }
     LazyVerticalGrid(
@@ -232,8 +251,62 @@ private fun LibraryGrid(api: SvalaApi, catalog: Catalog, lib: Library) {
         horizontalArrangement = Arrangement.spacedBy(20.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        items(content.series, key = { "s${it.id}" }) { SeriesPoster(api, it, "l${lib.id}") }
-        items(content.movies, key = { "m${it.id}" }) { MoviePoster(api, it, "l${lib.id}") }
+        // Search and genres, as on the web and the phone.
+        item(span = { GridItemSpan(maxLineSpan) }, key = "filters") {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+                item(key = "search") {
+                    FilterChip(selected = filter.isNotBlank(), onClick = { searching = true }) {
+                        Text(if (filter.isBlank()) "🔍  Search ${lib.name}" else "🔍  “${filter.trim()}”")
+                    }
+                }
+                if (genres.size > 1) {
+                    item(key = "all") { FilterChip(selected = genre == null, onClick = { genre = null }) { Text("All") } }
+                    items(genres, key = { "g$it" }) { g ->
+                        FilterChip(selected = genre == g, onClick = { genre = if (genre == g) null else g }) { Text(g) }
+                    }
+                }
+            }
+        }
+        if (shown.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "none") { Text("Nothing matches.", color = Dim) }
+        }
+        items(shown.series, key = { "s${it.id}" }) { SeriesPoster(api, it, "l${lib.id}") }
+        items(shown.movies, key = { "m${it.id}" }) { MoviePoster(api, it, "l${lib.id}") }
+    }
+}
+
+/** Typing a search with the remote's keyboard (or voice); the grid narrows as you type. */
+@Composable
+private fun SearchDialog(library: String, text: String, onChange: (String) -> Unit, onDone: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        runCatching { focus.requestFocus() }
+        keyboard?.show()
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDone) {
+        Column(
+            Modifier.background(Panel, RoundedCornerShape(Tokens.radius.dp)).padding(28.dp).width(560.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Search $library", style = MaterialTheme.typography.titleLarge)
+            BasicTextField(
+                value = text,
+                onValueChange = onChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.titleMedium.copy(color = TextColor),
+                cursorBrush = SolidColor(Accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onDone() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    .background(Background, RoundedCornerShape(8.dp))
+                    .border(2.dp, Accent, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+            Text("Part of a title is enough. Empty it to show everything.", color = Dim)
+        }
     }
 }
 

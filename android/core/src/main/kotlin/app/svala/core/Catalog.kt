@@ -12,7 +12,28 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.io.File
 
-data class LibraryContent(val series: List<Series>, val movies: List<Item>)
+data class LibraryContent(val series: List<Series>, val movies: List<Item>) {
+    /**
+     * Genres to offer as filters, most common first. Genres with only a title or two are noise,
+     * so they're left out, except [selected], which always shows.
+     */
+    fun genres(selected: String? = null): List<String> =
+        (series.flatMap { it.genres } + movies.flatMap { it.genres })
+            .groupingBy { it }.eachCount()
+            .filter { (g, n) -> n >= 3 || g == selected }
+            .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { it.key }
+
+    /** What's left with [query] in the title and, if given, in [genre] (as on the web). */
+    fun filtered(query: String, genre: String?): LibraryContent {
+        val q = query.trim()
+        fun matches(title: String, gs: List<String>) =
+            (q.isEmpty() || title.contains(q, ignoreCase = true)) && (genre == null || genre in gs)
+        return LibraryContent(series.filter { matches(it.title, it.genres) }, movies.filter { matches(it.title, it.genres) })
+    }
+
+    fun isEmpty() = series.isEmpty() && movies.isEmpty()
+}
 
 data class SeriesContent(val series: Series, val episodes: List<Item>)
 
