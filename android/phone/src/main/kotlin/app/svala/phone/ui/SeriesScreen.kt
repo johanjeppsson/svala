@@ -63,7 +63,7 @@ fun SeriesScreen(id: Long) {
     LaunchedEffect(id) { catalog.refreshSeries(id) }
     val content = catalog.series[id]
     if (content == null) {
-        catalog.error?.let { Message("Can't load the series: $it", Bad) }
+        catalog.seriesError[id]?.let { Message("Can't load the series: $it", Bad) }
         return
     }
     val s = content.series
