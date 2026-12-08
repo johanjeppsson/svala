@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -131,9 +132,19 @@ fun SeriesScreen(id: Long) {
                 }) { Text(if (allWatched) "Mark all unwatched" else "Mark all watched") }
             }
             if (seasons.size > 1) {
-                TabRow(selectedTabIndex = seasons.indexOf(season).coerceAtLeast(0)) {
+                // Up from the episodes lands on the chosen season, not whichever tab happens to be
+                // straight above the focused episode.
+                val chosenTab = remember { FocusRequester() }
+                TabRow(
+                    selectedTabIndex = seasons.indexOf(season).coerceAtLeast(0),
+                    modifier = Modifier.focusRestorer(chosenTab),
+                ) {
                     seasons.forEach { n ->
-                        Tab(selected = n == season, onFocus = { season = n }) {
+                        Tab(
+                            selected = n == season,
+                            onFocus = { season = n },
+                            modifier = if (n == season) Modifier.focusRequester(chosenTab) else Modifier,
+                        ) {
                             Text(if (n == 0L) "Specials" else "Season $n", modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
                         }
                     }
