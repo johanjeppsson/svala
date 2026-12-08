@@ -120,7 +120,11 @@ private fun ResumePrompt(item: Item, choose: (Double) -> Unit) {
 }
 
 private fun title(i: Item) =
-    if (i.kind == ItemKind.Episode) "${i.seriesTitle} · ${epCode(i.seasonNumber, i.episodeNumber)} · ${i.title}" else i.title
+    if (i.kind == ItemKind.Episode) {
+        listOfNotNull(i.seriesTitle, epCode(i.seasonNumber, i.episodeNumber), i.episodeName()).joinToString(" · ")
+    } else {
+        i.title
+    }
 
 private fun withParam(url: String, key: String, value: String) =
     url + (if ('?' in url) "&" else "?") + "$key=$value"

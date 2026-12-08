@@ -164,12 +164,14 @@ private fun Check(modifier: Modifier) {
     }
 }
 
+val AvatarShape = RoundedCornerShape(28)
+
 /** A profile's colored initial. */
 @Composable
 fun Avatar(name: String, color: String, size: Dp) {
     val c = runCatching { Color(color.toColorInt()) }.getOrDefault(Accent)
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(28)).background(c),
+        Modifier.size(size).clip(AvatarShape).background(c),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -193,3 +195,7 @@ fun clock(seconds: Double): String {
 /** "S1:E2" */
 fun epCode(season: Long?, episode: Long?): String =
     if (season != null && episode != null) "S$season:E$episode" else ""
+
+/** An episode's own name, or null when it only repeats the series name (no real title known). */
+fun app.svala.core.Item.episodeName(): String? =
+    title.takeUnless { it.isBlank() || it.equals(seriesTitle, ignoreCase = true) }

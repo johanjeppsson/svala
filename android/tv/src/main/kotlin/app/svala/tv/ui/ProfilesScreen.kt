@@ -35,6 +35,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
@@ -97,7 +99,11 @@ fun ProfilesScreen() {
                     Card(
                         onClick = { choose(p) },
                         modifier = Modifier.size(140.dp).let { if (p == profiles?.first()) it.focusRequester(first) else it },
-                        shape = CardDefaults.shape(RoundedCornerShape(28)),
+                        shape = CardDefaults.shape(AvatarShape),
+                        colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
+                        border = CardDefaults.border(
+                            focusedBorder = Border(BorderStroke(3.dp, Color.White), inset = 4.dp, shape = AvatarShape),
+                        ),
                         scale = CardDefaults.scale(focusedScale = 1.1f),
                     ) { Avatar(p.name, p.avatarColor, 140.dp) }
                     Text(p.name, modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)

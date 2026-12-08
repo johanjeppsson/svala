@@ -108,7 +108,7 @@ fun SeriesScreen(id: Long) {
                     WideCard(
                         focusKey = "e${e.id}",
                         image = api.image(e.images.thumb ?: s.images.backdrop, 520),
-                        title = "${e.episodeNumber ?: ""}. ${e.title}",
+                        title = e.episodeName()?.let { n -> e.episodeNumber?.let { "$it. $n" } ?: n } ?: "Episode ${e.episodeNumber ?: ""}",
                         subtitle = e.durationSeconds?.let { clock(it) },
                         progress = e.durationSeconds?.let { (e.userData.positionSeconds / it).toFloat() },
                         watched = e.userData.played,

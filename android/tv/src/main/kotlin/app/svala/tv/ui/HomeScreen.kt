@@ -128,7 +128,7 @@ private fun ItemRow(title: String, row: String, api: SvalaApi, items: List<Item>
                     image = api.image(img, 520),
                     title = if (i.kind == ItemKind.Episode) i.seriesTitle ?: i.title else i.title,
                     subtitle = listOfNotNull(
-                        if (i.kind == ItemKind.Episode) "${epCode(i.seasonNumber, i.episodeNumber)} · ${i.title}" else i.year?.toString(),
+                        if (i.kind == ItemKind.Episode) listOfNotNull(epCode(i.seasonNumber, i.episodeNumber), i.episodeName()).joinToString(" · ") else i.year?.toString(),
                         if (i.userData.positionSeconds > 0 && left != null) "${clock(left)} left" else null,
                     ).joinToString(" · "),
                     progress = i.durationSeconds?.let { (i.userData.positionSeconds / it).toFloat() },

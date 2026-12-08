@@ -15,9 +15,28 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
+    signingConfigs {
+        // Release signing comes from the environment (CI secrets, or your own key). Without
+        // it, release builds are signed with the local debug key: fine for sideloading on
+        // your own TV, but each machine's builds can't update each other's installs.
+        val store = System.getenv("SVALA_KEYSTORE")
+        if (store != null) {
+            create("release") {
+                storeFile = file(store)
+                storePassword = System.getenv("SVALA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SVALA_KEY_ALIAS")
+                keyPassword = System.getenv("SVALA_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Shrunk and optimized: debug builds are several times slower and say nothing
+            // about how the app feels.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -50,4 +69,7 @@ dependencies {
     implementation(libs.media3.okhttp)
     implementation(libs.coil.compose)
     implementation(libs.coil.okhttp)
+    // Installs the libraries' baseline profiles at install time, so Compose code is
+    // precompiled instead of interpreted on first use.
+    implementation(libs.profileinstaller)
 }

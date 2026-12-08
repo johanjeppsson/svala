@@ -34,10 +34,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Tests, lint and the TV app
-        run: ./gradlew --no-configuration-cache :core:testDebugUnitTest :tv:lintDebug :tv:assembleDebug
+        run: ./gradlew --no-configuration-cache :core:testDebugUnitTest :tv:lintDebug :tv:assembleRelease
 
       - uses: actions/upload-artifact@v7
         with:
-          name: svala-tv-debug
-          path: android/tv/build/outputs/apk/debug/tv-debug.apk
+          name: svala-tv
+          path: android/tv/build/outputs/apk/release/tv-release.apk
           if-no-files-found: error

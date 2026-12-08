@@ -59,8 +59,9 @@ fun ConnectScreen() {
     }
 
     Column(
-        Modifier.fillMaxSize().padding(64.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+        // Kept near the top: the on-screen keyboard covers the lower half.
+        Modifier.fillMaxSize().padding(start = 64.dp, end = 64.dp, top = 72.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("Svala", style = MaterialTheme.typography.displaySmall)
