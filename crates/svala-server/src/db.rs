@@ -207,6 +207,15 @@ CREATE INDEX items_movies_listed ON items(title COLLATE NOCASE) WHERE kind = 'mo
     r#"
 ALTER TABLE user_item_state ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 13: age limits. `age`: the youngest age a title's age rating allows (episodes take their
+    // series'), from the metadata, see `refresh_display`. A profile with `max_age` sees titles up
+    // to that age, and titles without a rating only with `show_unrated`.
+    r#"
+ALTER TABLE shows ADD COLUMN age INTEGER;
+ALTER TABLE items ADD COLUMN age INTEGER;
+ALTER TABLE users ADD COLUMN max_age INTEGER;
+ALTER TABLE users ADD COLUMN show_unrated INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 pub async fn open(path: &Path) -> Result<SqlitePool> {
@@ -248,11 +257,13 @@ async fn migrate(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-/// Which libraries a caller may see. Used to filter every library query.
+/// What a caller may see: their libraries, and titles within their age limit. Used to filter
+/// every library query.
 #[derive(Debug, Clone, Copy)]
 pub struct Access {
     pub user_id: i64,
-    /// Access to all libraries (otherwise only those in `user_libraries`).
+    /// Everything: all libraries and no age limit. Otherwise the user's row decides (see
+    /// `visible!`).
     pub all: bool,
 }
 
@@ -264,14 +275,18 @@ impl Access {
     };
 }
 
-/// SQL condition restricting a table with a `library_id` column to the caller's libraries.
-/// Bind `access.all` then `access.user_id`.
+/// SQL condition restricting `shows` or `items` to what the caller may see: their libraries,
+/// and titles their age limit allows. Bind `access.all` then `access.user_id`.
 macro_rules! visible {
     ($alias:literal) => {
         concat!(
-            " AND (? OR ",
+            " AND (? OR EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND (u.all_libraries OR ",
             $alias,
-            "library_id IN (SELECT library_id FROM user_libraries WHERE user_id = ?))"
+            "library_id IN (SELECT library_id FROM user_libraries WHERE user_id = u.id)) AND (u.max_age IS NULL OR ",
+            $alias,
+            "age <= u.max_age OR (",
+            $alias,
+            "age IS NULL AND u.show_unrated))))"
         )
     };
 }
@@ -418,14 +433,18 @@ pub async fn refresh_display(pool: &SqlitePool, use_nfo: bool) -> Result<()> {
           CASE WHEN ?1 THEN COALESCE(json_extract(nfo, '$.ids'), '{}') ELSE '{}' END, file_ids),
           COALESCE(json_extract(meta, '$.ids'), '{}'))";
     let mut tx = pool.begin().await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE shows SET {COMMON}")))
-        .bind(use_nfo)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE shows SET {COMMON}, age = json_extract(meta, '$.age')"
+    )))
+    .bind(use_nfo)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE items SET {COMMON},
            season = COALESCE(file_season, CASE WHEN ?1 THEN json_extract(nfo, '$.season') END),
-           episode = COALESCE(file_episode, CASE WHEN ?1 THEN json_extract(nfo, '$.episode') END)"
+           episode = COALESCE(file_episode, CASE WHEN ?1 THEN json_extract(nfo, '$.episode') END),
+           age = CASE WHEN show_id IS NULL THEN json_extract(meta, '$.age')
+             ELSE (SELECT s.age FROM shows s WHERE s.id = items.show_id) END"
     )))
     .bind(use_nfo)
     .execute(&mut *tx)

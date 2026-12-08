@@ -88,6 +88,10 @@ pub struct UserRow {
     pub lock_hash: Option<String>,
     pub password_hash: Option<String>,
     pub all_libraries: bool,
+    /// Sees only titles rated for this age or younger.
+    pub max_age: Option<i64>,
+    /// With an age limit: also titles without an age rating.
+    pub show_unrated: bool,
     pub created_at: i64,
 }
 
@@ -98,7 +102,7 @@ impl UserRow {
     pub fn access(&self) -> Access {
         Access {
             user_id: self.id,
-            all: self.all_libraries,
+            all: self.all_libraries && self.max_age.is_none(),
         }
     }
 }
@@ -106,7 +110,7 @@ impl UserRow {
 macro_rules! user_select {
     ($rest:literal) => {
         concat!(
-            "SELECT id, name, role, avatar_color, lock_kind, lock_hash, password_hash, all_libraries, created_at FROM users ",
+            "SELECT id, name, role, avatar_color, lock_kind, lock_hash, password_hash, all_libraries, max_age, show_unrated, created_at FROM users ",
             $rest
         )
     };
@@ -213,6 +217,21 @@ pub async fn update_user_fields(
     .bind(id)
     .execute(pool)
     .await?;
+    Ok(())
+}
+
+pub async fn set_age_limit(
+    pool: &SqlitePool,
+    id: i64,
+    max_age: Option<i64>,
+    show_unrated: bool,
+) -> Result<()> {
+    sqlx::query("UPDATE users SET max_age = ?, show_unrated = ? WHERE id = ?")
+        .bind(max_age)
+        .bind(show_unrated)
+        .bind(id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

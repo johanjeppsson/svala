@@ -12,6 +12,10 @@
   let users = $state<S['User'][]>([]);
   let libraries = $state<S['Library'][]>([]);
 
+  // Age limits, as Swedish ratings group them (Btl, 7, 11, 15).
+  const AGES = [0, 7, 11, 15];
+  const ageLabel = (a: number) => (a === 0 ? 'Only titles for all ages' : `Up to ${a}+`);
+
   // Dialog state. `editing` is null when creating.
   let open = $state(false);
   let editing = $state<S['User'] | null>(null);
@@ -20,6 +24,9 @@
   let color = $state(COLORS[0]!);
   let allLibraries = $state(true);
   let libraryIds = $state<number[]>([]);
+  // '' is no limit (a select's value is a string).
+  let maxAge = $state('');
+  let showUnrated = $state(false);
   let changeLock = $state(false);
   let lock = $state<S['LockRequest']>({ kind: 'none' });
   let password = $state('');
@@ -45,6 +52,8 @@
     color = u?.avatar_color ?? COLORS[users.length % COLORS.length]!;
     allLibraries = u?.library_access.all ?? true;
     libraryIds = [...(u?.library_access.library_ids ?? [])];
+    maxAge = u?.age_limit.max_age?.toString() ?? '';
+    showUnrated = u?.age_limit.show_unrated ?? false;
     changeLock = !u;
     lock = { kind: 'none' };
     password = '';
@@ -61,11 +70,12 @@
     busy = true;
     error = '';
     const library_access = { all: allLibraries, library_ids: allLibraries ? [] : libraryIds };
+    const age_limit = { max_age: maxAge === '' ? null : Number(maxAge), show_unrated: showUnrated };
     try {
       if (!editing) {
         await api(() =>
           client.POST('/api/v1/users', {
-            body: { name, role, avatar_color: color, lock, password: role === 'admin' ? password : null, library_access },
+            body: { name, role, avatar_color: color, lock, password: role === 'admin' ? password : null, library_access, age_limit },
           }),
         );
         toast(`Added ${name}`);
@@ -74,7 +84,7 @@
         const path = { params: { path: { id } } };
         // A password must exist before someone can become an admin.
         if (password) await api(() => client.PUT('/api/v1/users/{id}/password', { ...path, body: { password } }));
-        await api(() => client.PATCH('/api/v1/users/{id}', { ...path, body: { name, role, avatar_color: color, library_access } }));
+        await api(() => client.PATCH('/api/v1/users/{id}', { ...path, body: { name, role, avatar_color: color, library_access, age_limit } }));
         if (changeLock) await api(() => client.PUT('/api/v1/users/{id}/lock', { ...path, body: lock }));
         toast(`Saved ${name}`);
         if (id === session.me?.user.id) await refreshMe();
@@ -121,6 +131,7 @@
         <td class="small">{lockLabel[u.lock]}</td>
         <td class="small dim">
           {u.library_access.all ? 'All libraries' : u.library_access.library_ids.map(libName).join(', ') || 'None'}
+          {#if u.age_limit.max_age != null}· {ageLabel(u.age_limit.max_age)}{/if}
         </td>
         <td class="hstack" style="justify-content:flex-end">
           <button class="ghost" onclick={() => openDialog(u)}>Edit</button>
@@ -169,6 +180,18 @@
             {l.name}
           </label>
         {/each}
+      {/if}
+    </div>
+
+    <div class="field">
+      <label class="field">Age limit
+        <select bind:value={maxAge}>
+          <option value="">None: everything in their libraries</option>
+          {#each AGES as a (a)}<option value={a.toString()}>{ageLabel(a)}</option>{/each}
+        </select>
+      </label>
+      {#if maxAge !== ''}
+        <label class="check"><input type="checkbox" bind:checked={showUnrated} /> Also titles without an age rating</label>
       {/if}
     </div>
 

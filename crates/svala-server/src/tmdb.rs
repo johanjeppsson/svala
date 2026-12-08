@@ -134,17 +134,60 @@ pub struct Release {
     pub certification: String,
 }
 
-/// The age rating for `country`, else the US one: the first non-empty of each.
+/// The age rating for `country`, else the US one: the first non-empty of each, with the country
+/// it is from.
 fn pick_rating<'a>(
     country: &str,
     ratings: impl Iterator<Item = (&'a str, &'a str)> + Clone,
-) -> Option<String> {
+) -> Option<(String, String)> {
     [country, "US"].iter().find_map(|c| {
         ratings
             .clone()
             .find(|(rc, r)| rc.eq_ignore_ascii_case(c) && !r.trim().is_empty())
-            .map(|(_, r)| r.trim().to_owned())
+            .map(|(_, r)| (c.to_ascii_uppercase(), r.trim().to_owned()))
     })
+}
+
+/// The youngest age a rating allows, from any country's system: `Btl`, `G`, `TV-Y` → 0,
+/// `7`, `Från 7 år`, `TV-Y7` → 7, `PG-13` → 13, `R`, `TV-MA` → 17. None if unknown.
+pub fn age_of(rating: &str) -> Option<i64> {
+    let r = rating.trim().to_lowercase();
+    match r.as_str() {
+        "btl" | "g" | "tv-y" | "tv-g" | "u" | "l" | "al" | "all" | "e" => return Some(0),
+        "pg" => return Some(8),
+        "tv-pg" => return Some(10),
+        "r" | "tv-ma" => return Some(17),
+        _ => {}
+    }
+    let digits: String = r
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok().filter(|a| *a <= 21)
+}
+
+/// An age rating as stored: the label to show and the age it allows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgeRating {
+    /// As the library's country writes it (`7`, `Btl`, `PG-13`). A rating that had to come from
+    /// the US is rewritten as an age (`TV-Y7` → `7`, `TV-Y` → `Btl` in Sweden), so one library
+    /// doesn't mix systems.
+    pub label: String,
+    pub age: Option<i64>,
+}
+
+fn age_rating(country: &str, found: Option<(String, String)>) -> Option<AgeRating> {
+    let (from, label) = found?;
+    let age = age_of(&label);
+    let label = match age {
+        _ if from.eq_ignore_ascii_case(country) => label,
+        Some(0) if country.eq_ignore_ascii_case("SE") => "Btl".into(),
+        Some(0) => "All".into(),
+        Some(a) => a.to_string(),
+        None => label,
+    };
+    Some(AgeRating { label, age })
 }
 
 /// Other titles a show or movie is known by (`results` for shows, `titles` for movies).
@@ -206,13 +249,13 @@ pub struct TvDetails {
 
 impl TvDetails {
     /// The age rating in `country` (e.g. `SE`), else in the US.
-    pub fn age_rating(&self, country: &str) -> Option<String> {
+    pub fn age_rating(&self, country: &str) -> Option<AgeRating> {
         let all = self
             .content_ratings
             .results
             .iter()
             .map(|r| (r.iso_3166_1.as_str(), r.rating.as_str()));
-        pick_rating(country, all)
+        age_rating(country, pick_rating(country, all))
     }
 }
 
@@ -272,13 +315,13 @@ pub struct MovieDetails {
 
 impl MovieDetails {
     /// The age rating in `country` (e.g. `SE`), else in the US.
-    pub fn age_rating(&self, country: &str) -> Option<String> {
+    pub fn age_rating(&self, country: &str) -> Option<AgeRating> {
         let all = self.release_dates.results.iter().flat_map(|c| {
             c.release_dates
                 .iter()
                 .map(|r| (c.iso_3166_1.as_str(), r.certification.as_str()))
         });
-        pick_rating(country, all)
+        age_rating(country, pick_rating(country, all))
     }
 }
 
@@ -461,9 +504,30 @@ mod tests {
 
     #[test]
     fn age_rating_prefers_the_country_then_the_us() {
-        let r = [("US", "PG"), ("SE", ""), ("SE", "7"), ("DE", "6")];
-        assert_eq!(pick_rating("SE", r.into_iter()).as_deref(), Some("7"));
-        assert_eq!(pick_rating("NO", r.into_iter()).as_deref(), Some("PG"));
-        assert_eq!(pick_rating("NO", [("DE", "6")].into_iter()), None);
+        let r = [("US", "TV-Y7"), ("SE", ""), ("SE", "7"), ("DE", "6")];
+        let pick = |c: &str, r: &[(&'static str, &'static str)]| {
+            age_rating(c, pick_rating(c, r.iter().copied())).map(|a| (a.label, a.age))
+        };
+        assert_eq!(pick("SE", &r), Some(("7".into(), Some(7))));
+        // From the US for a Swedish library: written as an age, the Swedish way.
+        assert_eq!(pick("SE", &[("US", "TV-Y")]), Some(("Btl".into(), Some(0))));
+        assert_eq!(pick("NO", &r), Some(("7".into(), Some(7))));
+        assert_eq!(pick("US", &r), Some(("TV-Y7".into(), Some(7))));
+        assert_eq!(pick("NO", &[("DE", "6")]), None);
+    }
+
+    #[test]
+    fn ages_from_any_system() {
+        for (r, age) in [
+            ("Btl", Some(0)),
+            ("Från 15 år", Some(15)),
+            ("11", Some(11)),
+            ("PG-13", Some(13)),
+            ("TV-MA", Some(17)),
+            ("G", Some(0)),
+            ("NR", None),
+        ] {
+            assert_eq!(age_of(r), age, "{r}");
+        }
     }
 }
