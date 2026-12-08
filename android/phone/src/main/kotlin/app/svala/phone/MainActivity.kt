@@ -1,7 +1,10 @@
 package app.svala.phone
 
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -37,10 +40,20 @@ import app.svala.phone.ui.rememberImageLoader
 class MainActivity : ComponentActivity() {
     private val vm: PhoneViewModel by viewModels()
 
+    /** Once allowed, start over so every screen loads again from the server. */
+    private val askLocalNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) recreate()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Always dark, whatever the phone's theme: light status bar icons.
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        // From Android 17, apps can't reach addresses on the local network (where a Svala server
+        // usually is) without asking; connections just time out until this is allowed.
+        if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+            askLocalNetwork.launch(LOCAL_NETWORK)
+        }
         setContent {
             SvalaTheme {
                 val loader = rememberImageLoader(vm.api)
@@ -93,3 +106,5 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"

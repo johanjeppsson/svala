@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17+: needed to reach a server on the home network (asked for at start). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <!-- A TV app: no touchscreen needed, D-pad navigation. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
