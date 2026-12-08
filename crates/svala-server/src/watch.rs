@@ -250,54 +250,47 @@ pub async fn continue_watching(
 /// one. Series whose next episode is already in progress are left out (it's in continue watching).
 /// Most recently watched series first.
 pub async fn next_up(pool: &SqlitePool, a: Access, p: &ListParams) -> Result<(Vec<ItemRow>, i64)> {
-    // (show, season, episode) of the most recently played episode per show, newest first.
-    let last: Vec<(i64, i64, i64)> = sqlx::query_as(concat!(
-        "SELECT show_id, season, episode FROM (
-           SELECT items.show_id, COALESCE(items.season, 0) AS season, COALESCE(items.episode, 0) AS episode,
-                  u.last_played_at AS at,
-                  ROW_NUMBER() OVER (PARTITION BY items.show_id
-                    ORDER BY u.last_played_at DESC, items.season DESC, items.episode DESC) AS rn
-           FROM user_item_state u JOIN items ON items.id = u.item_id
-           WHERE u.user_id = ? AND u.played AND items.show_id IS NOT NULL",
+    // One query: the most recently played episode per series (`last`), then the first listed
+    // unplayed episode after it. Series whose next episode is in progress (it's in Continue
+    // watching) or hidden are left out.
+    let rows: Vec<ItemRow> = sqlx::query_as(concat!(
+        "WITH last AS (
+           SELECT show_id AS l_show, season AS l_season, episode AS l_episode, at AS l_at FROM (
+             SELECT items.show_id, COALESCE(items.season, 0) AS season, COALESCE(items.episode, 0) AS episode,
+                    u.last_played_at AS at,
+                    ROW_NUMBER() OVER (PARTITION BY items.show_id
+                      ORDER BY u.last_played_at DESC, items.season DESC, items.episode DESC) AS rn
+             FROM user_item_state u JOIN items ON items.id = u.item_id
+             WHERE u.user_id = ? AND u.played AND items.show_id IS NOT NULL",
         visible!("items."),
         listed!("items."),
-        ") WHERE rn = 1 ORDER BY at DESC"
+        ") WHERE rn = 1
+         )
+         SELECT ",
+        item_cols!(),
+        " FROM last JOIN items ON items.id = (
+             SELECT i.id FROM items i
+             WHERE i.show_id = last.l_show
+               AND (COALESCE(i.season, 0), COALESCE(i.episode, 0)) > (last.l_season, last.l_episode)
+               AND NOT EXISTS (SELECT 1 FROM user_item_state p WHERE p.item_id = i.id AND p.user_id = ? AND p.played)",
+        visible!("i."),
+        listed!("i."),
+        " ORDER BY i.season, i.episode LIMIT 1)
+         LEFT JOIN user_item_state s ON s.item_id = items.id AND s.user_id = ?
+         WHERE COALESCE(s.position_seconds, 0) = 0 AND NOT COALESCE(s.hidden, 0)
+         ORDER BY last.l_at DESC"
     ))
     .bind(a.user_id)
     .bind(a.all)
     .bind(a.user_id)
+    .bind(a.user_id)
+    .bind(a.all)
+    .bind(a.user_id)
+    .bind(a.user_id)
     .fetch_all(pool)
     .await?;
-
-    let mut out = Vec::new();
-    for (show_id, season, episode) in last {
-        let next: Option<ItemRow> = sqlx::query_as(concat!(
-            "SELECT ",
-            item_cols!(),
-            " FROM items WHERE show_id = ? AND (COALESCE(season, 0), COALESCE(episode, 0)) > (?, ?)
-             AND NOT EXISTS (SELECT 1 FROM user_item_state u WHERE u.item_id = items.id AND u.user_id = ? AND u.played)",
-            visible!("items."),
-            listed!("items."),
-            " ORDER BY season, episode LIMIT 1"
-        ))
-        .bind(show_id)
-        .bind(season)
-        .bind(episode)
-        .bind(a.user_id)
-        .bind(a.all)
-        .bind(a.user_id)
-        .fetch_optional(pool)
-        .await?;
-        if let Some(next) = next
-            && let st = state(pool, a.user_id, next.id).await?
-            && st.position_seconds == 0.0
-            && !st.hidden
-        {
-            out.push(next);
-        }
-    }
-    let total = out.len() as i64;
-    let page = out
+    let total = rows.len() as i64;
+    let page = rows
         .into_iter()
         .skip(p.offset as usize)
         .take(p.limit as usize)

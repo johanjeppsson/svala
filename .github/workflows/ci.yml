@@ -59,3 +59,10 @@ jobs:
         run: cargo test --all-targets --locked
         env:
           SVALA_REQUIRE_FFMPEG: "1"
+
+      # Snappiness is a requirement: hot endpoints against a large synthetic library, timed in
+      # an optimised build, must stay within their budgets (see tests/speed.rs).
+      - name: Speed budgets (release build)
+        run: cargo test --release --locked --test speed -- --nocapture
+        env:
+          SVALA_SPEED: "1"
