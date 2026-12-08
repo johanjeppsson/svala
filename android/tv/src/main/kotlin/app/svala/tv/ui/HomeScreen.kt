@@ -55,6 +55,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -253,9 +254,16 @@ private fun LibraryGrid(api: SvalaApi, catalog: Catalog, lib: Library) {
     ) {
         // Search and genres, as on the web and the phone.
         item(span = { GridItemSpan(maxLineSpan) }, key = "filters") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+            // Up from the posters returns to the chip used last (Search at first), not whichever
+            // chip happens to be straight above.
+            val search = remember { FocusRequester() }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
+                modifier = Modifier.focusRestorer(search),
+            ) {
                 item(key = "search") {
-                    FilterChip(selected = filter.isNotBlank(), onClick = { searching = true }) {
+                    FilterChip(selected = filter.isNotBlank(), onClick = { searching = true }, modifier = Modifier.focusRequester(search)) {
                         Text(if (filter.isBlank()) "🔍  Search ${lib.name}" else "🔍  “${filter.trim()}”")
                     }
                 }
