@@ -1,5 +1,14 @@
 package app.svala.tv.ui
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewModelScope
+import androidx.tv.material3.OutlinedButton
+import app.svala.core.Item
+import app.svala.core.SvalaApi
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +64,25 @@ fun SeriesScreen(id: Long) {
         ?: episodes.firstOrNull { !it.userData.played }
         ?: episodes.firstOrNull()
     val seasons = episodes.map { it.seasonNumber ?: 0 }.distinct()
+    val allWatched = episodes.isNotEmpty() && episodes.all { it.userData.played }
+    var menuFor by remember { mutableStateOf<Item?>(null) }
+    fun mark(ids: Set<Long>, played: Boolean, call: suspend (SvalaApi) -> Unit) {
+        catalog.markEpisodes(id, ids, played)
+        app.viewModelScope.launch {
+            runCatching { call(api) }
+            catalog.refreshSeries(id)
+        }
+    }
+    menuFor?.let { e ->
+        ActionMenu(
+            e.episodeName() ?: "Episode ${e.episodeNumber ?: ""}",
+            listOf(
+                if (e.userData.played) "Mark as unwatched" to { menuFor = null; mark(setOf(e.id), false) { it.markUnplayed(e.id) } }
+                else "Mark as watched" to { menuFor = null; mark(setOf(e.id), true) { it.markPlayed(e.id) } },
+            ),
+            onDismiss = { menuFor = null },
+        )
+    }
     var season by rememberSaveable { mutableLongStateOf(next?.seasonNumber ?: seasons.firstOrNull() ?: 0) }
     val play = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (!returning && next != null) runCatching { play.requestFocus() } }
@@ -77,11 +105,17 @@ fun SeriesScreen(id: Long) {
             s.overview?.let {
                 Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(760.dp), color = TextColor)
             }
-            if (next != null) {
-                val resuming = next.userData.positionSeconds > 0 && !next.userData.played
-                Button(onClick = { app.focusKey = "play"; app.push(Screen.Player(next.id)) }, modifier = Modifier.focusRequester(play)) {
-                    Text("${if (resuming) "Resume" else "Play"} ${epCode(next.seasonNumber, next.episodeNumber)}")
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (next != null) {
+                    val resuming = next.userData.positionSeconds > 0 && !next.userData.played
+                    Button(onClick = { app.focusKey = "play"; app.push(Screen.Player(next.id)) }, modifier = Modifier.focusRequester(play)) {
+                        Text("${if (resuming) "Resume" else "Play"} ${epCode(next.seasonNumber, next.episodeNumber)}")
+                    }
                 }
+                OutlinedButton(onClick = {
+                    val all = episodes.map { it.id }.toSet()
+                    if (allWatched) mark(all, false) { it.markSeriesUnplayed(id) } else mark(all, true) { it.markSeriesPlayed(id) }
+                }) { Text(if (allWatched) "Mark all unwatched" else "Mark all watched") }
             }
             if (seasons.size > 1) {
                 TabRow(selectedTabIndex = seasons.indexOf(season).coerceAtLeast(0)) {
@@ -113,6 +147,7 @@ fun SeriesScreen(id: Long) {
                         progress = e.durationSeconds?.let { (e.userData.positionSeconds / it).toFloat() },
                         watched = e.userData.played,
                         onClick = { app.push(Screen.Player(e.id)) },
+                        onLongClick = { menuFor = e },
                     )
                 }
             }

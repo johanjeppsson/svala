@@ -25,14 +25,14 @@ Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
 | Connect to a server by address | — | ✅ | |
 | Profile picker | ✅ | ✅ | |
 | PIN / pattern unlock | ✅ | ✅ | TV: number pad or the remote's digits; pattern with the arrow keys |
-| Password sign-in | ✅ | ❌ | TV: profiles with only a password can't sign in yet |
+| Password sign-in | ✅ | ✅ | TV: "Use password instead" on the PIN screen; on a pattern screen, OK before any arrows |
 | Switch profile / sign out | ✅ | ✅ | |
 | **Browsing** | | | |
 | Home rows (Continue watching, Next up, a row per library) | ✅ | ✅ | from `GET /me/home`: the server picks and orders the rows |
 | A page per library (posters) | ✅ | ✅ | TV: as tabs on Home |
 | Search within a library | ❌ | ❌ | the API supports `q` |
 | Series page with seasons | ✅ | ✅ | |
-| Mark watched / unwatched | ✅ | 🟡 | TV: "Mark as watched" from the long-press menu in Continue watching and Next up |
+| Mark watched / unwatched | ✅ | ✅ | TV: long-press an episode or a Home card; "Mark all watched" on the series page |
 | Remove from Continue watching / Next up | ✅ | ✅ | server rows say `can_hide`; web: ✕ on the card (with Undo), TV: long-press OK. Comes back when played again |
 | Going back keeps your place | 🟡 | ✅ | web: browser history, lists reload |
 | **Playing** | | | |
@@ -40,12 +40,12 @@ Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
 | Progress reporting | ✅ | ✅ | |
 | Seeking in converted streams (restart) | ✅ | ✅ | |
 | Audio track choice | ✅ | ✅ | |
-| Subtitles | ✅ | 🟡 | TV: no "extracting subtitles…" status for embedded tracks yet |
+| Subtitles | ✅ | ✅ | both say when embedded subtitles are being extracted the first time |
 | Play next episode at the end | ❌ | ❌ | |
 | A film split over files (cd1, cd2) plays as one | ✅ | ✅ | the server lists the first part; `next_part_id` says what comes next |
 | Choose between versions of a title | ✅ | ❌ | the server lists each title once, as its best version; `getItem` returns `versions` |
 | Shows how it's played (direct / converted) | ✅ | ✅ | |
 | Episodes without a real title show no name (not the series name twice) | ✅ | ✅ | |
 | **Your account** | | | |
-| Signed-in devices | ✅ | ❌ | |
+| Signed-in devices | ✅ | 🟡 | TV: list and sign out others; renaming stays in the web app |
 | **Admin** (libraries, jobs, users, identification, settings, dashboard) | ✅ | — | admin stays in the web app |

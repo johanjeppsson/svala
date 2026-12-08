@@ -45,7 +45,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * The card that opened the screen on top, to focus again when coming back to it.
      * Not state: read once by the card when it's composed again.
      */
-    var focusKey: String? = null
+    /**
+     * The card each screen in the stack last opened something from, so coming back focuses it.
+     * Kept per screen: a library → series → player → back → back keeps both places.
+     */
+    private val focusKeys = mutableMapOf<Int, String>()
+    var focusKey: String?
+        get() = focusKeys[stack.lastIndex]
+        set(v) {
+            if (v == null) focusKeys.remove(stack.lastIndex) else focusKeys[stack.lastIndex] = v
+        }
     var user: User? by mutableStateOf(null)
         private set
     val stack = mutableStateListOf<Screen>(Screen.Loading)
@@ -92,6 +101,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun push(s: Screen) {
+        focusKeys.remove(stack.size) // a fresh screen: nothing to come back to yet
         stack.add(s)
     }
 
@@ -108,6 +118,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun reset(s: Screen) {
+        focusKeys.clear()
         stack.clear()
         stack.add(s)
     }

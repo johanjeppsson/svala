@@ -43,6 +43,10 @@ sealed interface Secret {
 
     @Serializable @SerialName("pattern")
     data class Pattern(val value: List<Direction>) : Secret
+
+    /** The profile's (admin) password, as an alternative to its PIN or pattern. */
+    @Serializable @SerialName("password")
+    data class Password(val value: String) : Secret
 }
 
 @Serializable
@@ -179,6 +183,8 @@ data class SubtitleTrack(
     val default: Boolean,
     val url: String? = null,
     val unavailableReason: String? = null,
+    /** `embedded` (in the video file) or `external` (a file next to it). */
+    val source: String? = null,
 )
 
 @Serializable
@@ -192,6 +198,8 @@ data class PlaybackPlan(
     val durationSeconds: Double? = null,
     val audioStreams: List<AudioStream>,
     val subtitles: List<SubtitleTrack>,
+    /** False: embedded subtitles haven't been extracted yet, so the first one takes a while. */
+    val subtitlesReady: Boolean = true,
 )
 
 /** The home screen's rows, in order, as the server decides them. */
@@ -228,3 +236,14 @@ data class ProgressRequest(val positionSeconds: Double)
 /** An API error (RFC 9457 problem details). */
 @Serializable
 data class Problem(val status: Int, val code: String, val title: String, val detail: String)
+
+/** A signed-in device (session) of the current user. */
+@Serializable
+data class Device(
+    val id: Long,
+    val deviceName: String? = null,
+    val client: String? = null,
+    val lastSeenAt: String,
+    val current: Boolean,
+    val nowPlaying: String? = null,
+)
