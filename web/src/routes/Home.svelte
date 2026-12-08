@@ -5,14 +5,15 @@
   import { api, client, errorMessage, type S } from '../lib/api/client';
   import { libraries } from '../lib/libraries.svelte';
   import { toast } from '../lib/toast.svelte';
+  import { cached, remember } from '../lib/cache';
 
   // The server decides the rows; every client shows the same ones.
-  let home = $state<S['Home'] | null>(null);
+  let home = $state<S['Home'] | null>(cached<S['Home']>('home') ?? null);
   let error = $state('');
 
   async function load() {
     try {
-      home = await api(() => client.GET('/api/v1/me/home', { params: { query: { limit: 24 } } }));
+      home = remember('home', await api(() => client.GET('/api/v1/me/home', { params: { query: { limit: 24 } } })));
       error = '';
     } catch (x) {
       error = errorMessage(x);

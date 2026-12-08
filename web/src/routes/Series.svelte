@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Art from '../components/Art.svelte';
   import WatchedToggle from '../components/WatchedToggle.svelte';
   import IdentifyDialog from '../components/IdentifyDialog.svelte';
@@ -6,19 +7,24 @@
   import { sized } from '../lib/images';
   import { all, api, client, errorMessage, type S } from '../lib/api/client';
   import { episodeName, fmtTime, videoLabel } from '../lib/format';
+  import { cached, remember } from '../lib/cache';
 
   let { id }: { id: number } = $props();
-  let show = $state<S['Series'] | null>(null);
-  let episodes = $state<S['Item'][]>([]);
+  type Content = [S['Series'], S['Item'][]];
+  // Shown at once from the last visit (e.g. coming back from the player), then refreshed.
+  // The page is recreated for each id (see App.svelte), so reading it once is right.
+  const last = cached<Content>(`series:${untrack(() => id)}`);
+  let show = $state<S['Series'] | null>(last?.[0] ?? null);
+  let episodes = $state<S['Item'][]>(last?.[1] ?? []);
   let error = $state('');
   let identifying = $state(false);
 
   async function load() {
     try {
-      [show, episodes] = await Promise.all([
+      [show, episodes] = remember<Content>(`series:${id}`, await Promise.all([
         api(() => client.GET('/api/v1/series/{id}', { params: { path: { id } } })),
         all((offset) => client.GET('/api/v1/series/{id}/episodes', { params: { path: { id }, query: { offset, limit: 500 } } })),
-      ]);
+      ]));
     } catch (x) {
       error = errorMessage(x);
     }
