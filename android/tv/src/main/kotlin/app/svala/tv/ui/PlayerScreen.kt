@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -231,7 +232,7 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
                         (if (!playing && seekTarget == null) "⏸  " else "") + clock(shown) + (seekTarget?.let { "  (${if (it >= position) "+" else "−"}${clock(kotlin.math.abs(it - position))})" } ?: ""),
                     )
                     Spacer(Modifier.weight(1f))
-                    Text("${plan.mode.label} · ◀ ▶ seek · OK pause · ▼ audio & subtitles", color = Dim)
+                    Text("${plan.mode.label} · ◀ ▶ seek · OK pause · ▼ ${if (item.versions.size > 1) "version, " else ""}audio & subtitles", color = Dim)
                     Spacer(Modifier.width(24.dp))
                     Text(clock(duration))
                 }
@@ -248,6 +249,8 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
         }
         if (menu) {
             TrackMenu(
+                item = item,
+                onVersion = { menu = false; app.replace(Screen.Player(it)) },
                 plan = plan,
                 subtitle = pb.subtitle,
                 onAudio = { pb.selectAudio(it); menu = false },
@@ -260,6 +263,8 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
 
 @Composable
 private fun TrackMenu(
+    item: Item,
+    onVersion: (Long) -> Unit,
     plan: PlaybackPlan,
     subtitle: String?,
     onAudio: (Int) -> Unit,
@@ -275,6 +280,19 @@ private fun TrackMenu(
             Modifier.width(420.dp).fillMaxHeight().background(Background.copy(alpha = 0.95f)).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            // Several copies of the title (e.g. 4K and 1080p): switching starts that one instead.
+            if (item.versions.size > 1) {
+                item { Text("Version", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp)) }
+                items(item.versions, key = { "v${it.id}" }) { v ->
+                    ListItem(
+                        selected = v.id == item.id,
+                        onClick = { if (v.id != item.id) onVersion(v.id) else onClose() },
+                        headlineContent = { Text(v.label) },
+                        supportingContent = { Text(v.fileName, maxLines = 1) },
+                    )
+                }
+                item { Spacer(Modifier.height(8.dp)) }
+            }
             item { Text("Audio", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp)) }
             items(plan.audioStreams, key = { "a${it.index}" }) { a ->
                 ListItem(

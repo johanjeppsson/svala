@@ -217,18 +217,10 @@ private fun LibraryGrid(api: SvalaApi, catalog: Catalog, lib: Library) {
     }
     var filter by rememberSaveable(lib.id) { mutableStateOf("") }
     var genre by rememberSaveable(lib.id) { mutableStateOf<String?>(null) }
-    // Genres with only a title or two are noise; the chosen one always shows.
-    val genres = remember(content, genre) {
-        (content.series.flatMap { it.genres } + content.movies.flatMap { it.genres })
-            .groupingBy { it }.eachCount()
-            .filter { (g, n) -> n >= 3 || g == genre }
-            .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .map { it.key }
-    }
-    fun matches(title: String, gs: List<String>) =
-        (filter.isBlank() || title.contains(filter.trim(), ignoreCase = true)) && (genre == null || genre in gs)
-    val series = content.series.filter { matches(it.title, it.genres) }
-    val movies = content.movies.filter { matches(it.title, it.genres) }
+    val genres = remember(content, genre) { content.genres(genre) }
+    val shown = content.filtered(filter, genre)
+    val series = shown.series
+    val movies = shown.movies
     // One scroll position per library, kept while visiting a series or playing.
     val state = rememberSaveable(lib.id, saver = LazyGridState.Saver) { LazyGridState() }
     Refreshable({ catalog.refreshLibrary(lib) }) {

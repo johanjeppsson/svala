@@ -30,9 +30,9 @@ Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
 | **Browsing** | | | | |
 | Home rows (Continue watching, Next up, a row per library) | ✅ | ✅ | ✅ | from `GET /me/home`: the server picks and orders the rows |
 | A page per library (posters) | ✅ | ✅ | ✅ | TV: as tabs on Home; phone: tabs too |
-| Search within a library | ✅ | ❌ | ✅ | web: the filter box in the top bar, and genre chips; phone: the same, at the top of each library; the API supports `q` |
+| Search within a library | ✅ | ✅ | ✅ | web: the filter box in the top bar, and genre chips; phone: the same, at the top of each library; TV: a Search chip opens the keyboard (or voice) and the grid narrows as you type. Phone and TV share the filtering in `LibraryContent` |
 | Series page with seasons | ✅ | ✅ | ✅ | |
-| Genres, rating and age rating (TMDB) | ✅ | 🟡 | 🟡 | web: series page, player and genre chips on library pages; TV: series page only, no genre filter yet; phone: series page and genre chips (films have no page of their own on TV and phone) |
+| Genres, rating and age rating (TMDB) | ✅ | 🟡 | 🟡 | web: series page, player and genre chips on library pages; TV and phone: series page and genre chips (films have no page of their own on TV and phone) |
 | Age limit per profile | ✅ | ✅ | ✅ | set by an admin on the web (Admin → Profiles); the server filters every list, so clients need nothing |
 | Mark watched / unwatched | ✅ | ✅ | ✅ | TV: long-press an episode or a Home card; "Mark all watched" on the series page; phone: long-press, the same |
 | Remove from Continue watching / Next up | ✅ | ✅ | ✅ | server rows say `can_hide`; web: ✕ on the card (with Undo), TV: long-press OK, phone: long-press. Comes back when played again |
@@ -46,7 +46,7 @@ Legend: ✅ done · 🟡 partly (see note) · ❌ missing · — not applicable
 | Subtitles | ✅ | ✅ | ✅ | all say when embedded subtitles are being extracted the first time |
 | Up next: the next episode at the end | ✅ | ✅ | ✅ | `getItem` returns `next_episode`; a card offers it and plays it after 10 s unless the profile's `autoplay_next` is off (Admin → Profiles), then it only offers. TV: "Play now" has focus, so OK plays it |
 | A film split over files (cd1, cd2) plays as one | ✅ | ✅ | ✅ | the server lists the first part; `next_part_id` says what comes next |
-| Choose between versions of a title | ✅ | ❌ | ❌ | the server lists each title once, as its best version; `getItem` returns `versions` |
+| Choose between versions of a title | ✅ | ✅ | ✅ | the server lists each title once, as its best version; `getItem` returns `versions`. Web: Version in the player; TV: ▼ in the player; phone: "Version, audio & subtitles". Switching starts the other copy from its own resume point |
 | Shows how it's played (direct / converted) | ✅ | ✅ | ✅ | |
 | Episodes without a real title show no name (not the series name twice) | ✅ | ✅ | ✅ | |
 | **Your account** | | | | |

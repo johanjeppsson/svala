@@ -189,7 +189,7 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { app.back() }) { Text("←", fontSize = 22.sp) }
                 Text(item.playingTitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                TextButton(onClick = { tracks = true }) { Text("Audio & subtitles") }
+                TextButton(onClick = { tracks = true }) { Text(if (item.versions.size > 1) "Version, audio & subtitles" else "Audio & subtitles") }
             }
             Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalButton(onClick = { pb.seekTo(pb.position - 10); touch() }, modifier = Modifier.size(64.dp), contentPadding = PaddingValues(0.dp)) { Text("−10", fontSize = 14.sp) }
@@ -252,17 +252,24 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
             }
         }
         if (tracks) {
-            TrackSheet(pb, onClose = { tracks = false; touch() })
+            TrackSheet(pb, item, onVersion = { app.replace(Screen.Player(it)) }, onClose = { tracks = false; touch() })
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TrackSheet(pb: Playback, onClose: () -> Unit) {
+private fun TrackSheet(pb: Playback, item: Item, onVersion: (Long) -> Unit, onClose: () -> Unit) {
     val plan = pb.plan
     ModalBottomSheet(onDismissRequest = onClose, containerColor = Panel) {
         LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+            // Several copies of the title (e.g. 4K and 1080p): switching starts that one instead.
+            if (item.versions.size > 1) {
+                item { Text("Version", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp)) }
+                items(item.versions, key = { "v${it.id}" }) { v ->
+                    Choice(v.label, v.fileName, v.id == item.id, true) { if (v.id != item.id) onVersion(v.id) else onClose() }
+                }
+            }
             item { Text("Audio", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp)) }
             items(plan.audioStreams, key = { "a${it.index}" }) { a ->
                 Choice(a.label, null, a.selected, true) { pb.selectAudio(a.index); onClose() }
