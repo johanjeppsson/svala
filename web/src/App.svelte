@@ -11,6 +11,7 @@
   import Player from './routes/Player.svelte';
   import Admin from './routes/admin/Admin.svelte';
   import NotFound from './routes/NotFound.svelte';
+  import BrowseLab from './routes/lab/BrowseLab.svelte';
   import { boot, session } from './lib/session.svelte';
   import { match, route } from './lib/router.svelte';
   import { errorMessage } from './lib/api/client';
@@ -38,6 +39,8 @@
       <Home />
     {:else if library}
       {#key library.id}<Library id={Number(library.id)} />{/key}
+    {:else if route.path === '/lab'}
+      <BrowseLab />
     {:else if route.path === '/devices'}
       <Devices />
     {:else if series}
