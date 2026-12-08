@@ -5786,6 +5786,13 @@
           "versions"
         ],
         "properties": {
+          "age_rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Age rating for the library's country (else the US), ready to show: `7+`, `Btl`, `PG-13`.\nMovies only (see the series for episodes)."
+          },
           "container": {
             "type": [
               "string",
@@ -7140,6 +7147,13 @@
           "genres"
         ],
         "properties": {
+          "age_rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Age rating for the library's country (else the US), ready to show: `7+`, `Btl`, `PG-13`."
+          },
           "episode_count": {
             "type": "integer",
             "format": "int64"

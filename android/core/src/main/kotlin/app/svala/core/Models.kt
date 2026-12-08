@@ -94,6 +94,8 @@ data class Series(
     val genres: List<String> = emptyList(),
     /** TMDB user rating, 0–10. */
     val rating: Double? = null,
+    /** Age rating ready to show, e.g. "7+", "Btl", "PG-13". */
+    val ageRating: String? = null,
 )
 
 @Serializable
@@ -133,6 +135,8 @@ data class Item(
     val genres: List<String> = emptyList(),
     /** TMDB user rating, 0–10. */
     val rating: Double? = null,
+    /** Age rating ready to show, e.g. "7+", "Btl", "PG-13". */
+    val ageRating: String? = null,
     /** Every version of the title when there are several (only from [SvalaApi.item]). */
     val versions: List<ItemVersion> = emptyList(),
 )
@@ -256,6 +260,7 @@ data class Device(
     val nowPlaying: String? = null,
 )
 
-/** "Comedy · Family · ★ 7.4": the first genres and the rating, as the web app shows them. */
-fun genresAndRating(genres: List<String>, rating: Double?, max: Int = 3): String =
-    (genres.take(max) + listOfNotNull(rating?.let { "★ %.1f".format(java.util.Locale.ROOT, it) })).joinToString(" · ")
+/** "7+ · Comedy · Family · ★ 7.4": age rating, the first genres and the rating, as the web app shows them. */
+fun genresAndRating(genres: List<String>, rating: Double?, ageRating: String? = null, max: Int = 3): String =
+    (listOfNotNull(ageRating) + genres.take(max) + listOfNotNull(rating?.let { "★ %.1f".format(java.util.Locale.ROOT, it) }))
+        .joinToString(" · ")

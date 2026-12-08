@@ -122,12 +122,32 @@ pub struct Series {
     pub genres: Vec<String>,
     /// TMDB user rating, 0–10, once identified.
     pub rating: Option<f64>,
+    /// Age rating for the library's country (else the US), ready to show: `7+`, `Btl`, `PG-13`.
+    pub age_rating: Option<String>,
 }
 
 /// Genres from the JSON array the database queries produce.
 fn genres(json: Option<&str>) -> Vec<String> {
     json.and_then(|j| serde_json::from_str(j).ok())
         .unwrap_or_default()
+}
+
+/// An age rating as shown: ages read as `7+` however the country writes them (`7`, `Från 7 år`),
+/// others stay as given (`Btl`, `PG-13`).
+fn age_rating(c: Option<&str>) -> Option<String> {
+    let c = c?.trim();
+    let lower = c.to_lowercase();
+    let bare = lower
+        .strip_prefix("från")
+        .unwrap_or(&lower)
+        .trim_end_matches('+')
+        .trim_end_matches("år")
+        .trim();
+    match bare.parse::<u8>() {
+        Ok(age) => Some(format!("{age}+")),
+        Err(_) if !c.is_empty() => Some(c.to_owned()),
+        Err(_) => None,
+    }
 }
 
 /// Ratings rounded to one decimal, as shown.
@@ -148,6 +168,7 @@ impl From<db::ShowRow> for Series {
             images: Images::from_json(r.images.as_deref()),
             genres: genres(r.genres.as_deref()),
             rating: rating(r.rating),
+            age_rating: age_rating(r.certification.as_deref()),
         }
     }
 }
@@ -210,6 +231,9 @@ pub struct Item {
     pub genres: Vec<String>,
     /// TMDB user rating, 0–10, once identified.
     pub rating: Option<f64>,
+    /// Age rating for the library's country (else the US), ready to show: `7+`, `Btl`, `PG-13`.
+    /// Movies only (see the series for episodes).
+    pub age_rating: Option<String>,
     /// Every version of this title (other cuts, qualities or copies, listed once as the best of
     /// them), this one included, when there is more than one. Watch state is shared between
     /// them. Only filled in by `getItem`; empty in lists.
@@ -307,6 +331,7 @@ impl Item {
             next_part_id: r.next_part,
             genres: genres(r.genres.as_deref()),
             rating: rating(r.rating),
+            age_rating: age_rating(r.certification.as_deref()),
             versions: vec![],
         }
     }
@@ -497,4 +522,19 @@ async fn versions(s: &AppState, row: &db::ItemRow, a: db::Access) -> ApiResult<V
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn age_ratings_read_naturally() {
+        use super::age_rating;
+        assert_eq!(age_rating(Some("7")).as_deref(), Some("7+"));
+        assert_eq!(age_rating(Some("Från 15 år")).as_deref(), Some("15+"));
+        assert_eq!(age_rating(Some("12+")).as_deref(), Some("12+"));
+        assert_eq!(age_rating(Some("Btl")).as_deref(), Some("Btl"));
+        assert_eq!(age_rating(Some("PG-13")).as_deref(), Some("PG-13"));
+        assert_eq!(age_rating(Some(" ")), None);
+        assert_eq!(age_rating(None), None);
+    }
 }

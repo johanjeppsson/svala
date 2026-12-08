@@ -101,7 +101,7 @@ fun SeriesScreen(id: Long) {
             Text(
                 listOfNotNull(
                     s.year?.toString(),
-                    genresAndRating(s.genres, s.rating).ifEmpty { null },
+                    genresAndRating(s.genres, s.rating, s.ageRating).ifEmpty { null },
                     "${s.episodeCount} episodes",
                     if (s.playedEpisodeCount > 0) "${s.playedEpisodeCount} watched" else null,
                 )

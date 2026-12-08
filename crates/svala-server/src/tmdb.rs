@@ -100,6 +100,53 @@ pub struct ExternalIds {
     pub tvdb_id: Option<i64>,
 }
 
+/// A show's age ratings per country (`content_ratings`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ContentRatings {
+    #[serde(default)]
+    pub results: Vec<ContentRating>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ContentRating {
+    pub iso_3166_1: String,
+    #[serde(default)]
+    pub rating: String,
+}
+
+/// A movie's releases per country, with their age ratings (`release_dates`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ReleaseDates {
+    #[serde(default)]
+    pub results: Vec<CountryReleases>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CountryReleases {
+    pub iso_3166_1: String,
+    #[serde(default)]
+    pub release_dates: Vec<Release>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Release {
+    #[serde(default)]
+    pub certification: String,
+}
+
+/// The age rating for `country`, else the US one: the first non-empty of each.
+fn pick_rating<'a>(
+    country: &str,
+    ratings: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+) -> Option<String> {
+    [country, "US"].iter().find_map(|c| {
+        ratings
+            .clone()
+            .find(|(rc, r)| rc.eq_ignore_ascii_case(c) && !r.trim().is_empty())
+            .map(|(_, r)| r.trim().to_owned())
+    })
+}
+
 /// Other titles a show or movie is known by (`results` for shows, `titles` for movies).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct AlternativeTitles {
@@ -153,6 +200,20 @@ pub struct TvDetails {
     pub external_ids: ExternalIds,
     #[serde(default)]
     pub alternative_titles: AlternativeTitles,
+    #[serde(default)]
+    pub content_ratings: ContentRatings,
+}
+
+impl TvDetails {
+    /// The age rating in `country` (e.g. `SE`), else in the US.
+    pub fn age_rating(&self, country: &str) -> Option<String> {
+        let all = self
+            .content_ratings
+            .results
+            .iter()
+            .map(|r| (r.iso_3166_1.as_str(), r.rating.as_str()));
+        pick_rating(country, all)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -205,6 +266,20 @@ pub struct MovieDetails {
     pub imdb_id: Option<String>,
     #[serde(default)]
     pub alternative_titles: AlternativeTitles,
+    #[serde(default)]
+    pub release_dates: ReleaseDates,
+}
+
+impl MovieDetails {
+    /// The age rating in `country` (e.g. `SE`), else in the US.
+    pub fn age_rating(&self, country: &str) -> Option<String> {
+        let all = self.release_dates.results.iter().flat_map(|c| {
+            c.release_dates
+                .iter()
+                .map(|r| (c.iso_3166_1.as_str(), r.certification.as_str()))
+        });
+        pick_rating(country, all)
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -280,6 +355,16 @@ impl Client {
         }
     }
 
+    /// The country whose age ratings to show: the region of the language (`sv-SE` → `SE`),
+    /// else the US.
+    pub fn country(&self) -> &str {
+        self.language
+            .split_once('-')
+            .map(|(_, c)| c)
+            .filter(|c| c.len() == 2)
+            .unwrap_or("US")
+    }
+
     /// Checks that the token works.
     pub async fn check(&self) -> Result<()> {
         self.get::<serde_json::Value>("/configuration", &[])
@@ -311,7 +396,7 @@ impl Client {
             &format!("/tv/{id}"),
             &[(
                 "append_to_response",
-                "external_ids,alternative_titles".into(),
+                "external_ids,alternative_titles,content_ratings".into(),
             )],
         )
         .await
@@ -324,7 +409,10 @@ impl Client {
     pub async fn movie(&self, id: i64) -> Result<MovieDetails> {
         self.get(
             &format!("/movie/{id}"),
-            &[("append_to_response", "alternative_titles".into())],
+            &[(
+                "append_to_response",
+                "alternative_titles,release_dates".into(),
+            )],
         )
         .await
     }
@@ -364,5 +452,18 @@ impl Client {
             .await
             .map_err(|e| Error::Http(e.to_string()))?
             .to_vec())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn age_rating_prefers_the_country_then_the_us() {
+        let r = [("US", "PG"), ("SE", ""), ("SE", "7"), ("DE", "6")];
+        assert_eq!(pick_rating("SE", r.into_iter()).as_deref(), Some("7"));
+        assert_eq!(pick_rating("NO", r.into_iter()).as_deref(), Some("PG"));
+        assert_eq!(pick_rating("NO", [("DE", "6")].into_iter()), None);
     }
 }
