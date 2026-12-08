@@ -330,7 +330,7 @@ private fun VideoPlayer(api: SvalaApi, item: Item, initialPlan: PlaybackPlan, st
         )
         error?.let {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Playback failed: $it", color = Color(0xFFFF8A80), modifier = Modifier.background(Color(0xCC000000)).padding(20.dp))
+                Text("Playback failed: $it", color = Bad, modifier = Modifier.background(Color(0xCC000000)).padding(20.dp))
             }
         }
         if (overlay) {
@@ -382,7 +382,7 @@ private fun TrackMenu(
     Row(Modifier.fillMaxSize()) {
         Spacer(Modifier.weight(1f))
         LazyColumn(
-            Modifier.width(420.dp).fillMaxHeight().background(Color(0xF20D0F14)).padding(24.dp),
+            Modifier.width(420.dp).fillMaxHeight().background(Background.copy(alpha = 0.95f)).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             item { Text("Audio", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp)) }

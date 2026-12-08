@@ -1,5 +1,6 @@
 package app.svala.tv.ui
 
+import app.svala.core.Tokens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +40,7 @@ import coil3.compose.AsyncImage
 /** Artwork with the title shown while there's no image. */
 @Composable
 fun Art(url: String?, title: String, modifier: Modifier = Modifier) {
-    Box(modifier.background(Color(0xFF1A1F2B)), contentAlignment = Alignment.Center) {
+    Box(modifier.background(Panel2), contentAlignment = Alignment.Center) {
         Text(
             title,
             modifier = Modifier.padding(10.dp),
@@ -62,7 +63,7 @@ fun Art(url: String?, title: String, modifier: Modifier = Modifier) {
 /** A thin bar showing how much of something is watched. */
 @Composable
 fun Progress(fraction: Float, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(4.dp).background(Color(0x66000000))) {
+    Box(modifier.fillMaxWidth().height(Tokens.progressHeight.dp).background(Color(0x66000000))) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(Accent))
     }
 }
@@ -75,7 +76,7 @@ fun PosterCard(
     title: String,
     subtitle: String?,
     onClick: () -> Unit,
-    width: Dp = 150.dp,
+    width: Dp = Tokens.posterWidth.dp,
     progress: Float? = null,
     watched: Boolean = false,
 ) {
@@ -85,8 +86,8 @@ fun PosterCard(
     Column(Modifier.width(width)) {
         Card(
             onClick = remember(onClick) { { app.focusKey = focusKey; onClick() } },
-            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).focusRequester(requester),
-            shape = CardDefaults.shape(RoundedCornerShape(10.dp)),
+            modifier = Modifier.fillMaxWidth().aspectRatio(Tokens.posterRatio).focusRequester(requester),
+            shape = CardDefaults.shape(CardShape),
             scale = CardDefaults.scale(focusedScale = 1.06f),
         ) {
             Box(Modifier.fillMaxSize()) {
@@ -107,7 +108,7 @@ fun WideCard(
     title: String,
     subtitle: String?,
     onClick: () -> Unit,
-    width: Dp = 260.dp,
+    width: Dp = Tokens.wideCardWidth.dp,
     progress: Float? = null,
     watched: Boolean = false,
 ) {
@@ -117,8 +118,8 @@ fun WideCard(
     Column(Modifier.width(width)) {
         Card(
             onClick = remember(onClick) { { app.focusKey = focusKey; onClick() } },
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusRequester(requester),
-            shape = CardDefaults.shape(RoundedCornerShape(10.dp)),
+            modifier = Modifier.fillMaxWidth().aspectRatio(Tokens.wideRatio).focusRequester(requester),
+            shape = CardDefaults.shape(CardShape),
             scale = CardDefaults.scale(focusedScale = 1.05f),
         ) {
             Box(Modifier.fillMaxSize()) {
@@ -159,12 +160,12 @@ private fun Caption(title: String, subtitle: String?) {
 
 @Composable
 private fun Check(modifier: Modifier) {
-    Box(modifier.size(22.dp).clip(RoundedCornerShape(50)).background(Color(0xCC0D0F14)), contentAlignment = Alignment.Center) {
+    Box(modifier.size(22.dp).clip(RoundedCornerShape(50)).background(Background.copy(alpha = 0.8f)), contentAlignment = Alignment.Center) {
         Text("✓", fontSize = 13.sp, color = Accent, fontWeight = FontWeight.Bold)
     }
 }
 
-val AvatarShape = RoundedCornerShape(28)
+val AvatarShape = RoundedCornerShape(Tokens.avatarCornerPercent)
 
 /** A profile's colored initial. */
 @Composable
@@ -176,7 +177,7 @@ fun Avatar(name: String, color: String, size: Dp) {
     ) {
         Text(
             name.take(1).uppercase(),
-            color = Color(Background.toArgb()),
+            color = AccentInk,
             fontWeight = FontWeight.Bold,
             fontSize = (size.value * 0.42f).sp,
         )
