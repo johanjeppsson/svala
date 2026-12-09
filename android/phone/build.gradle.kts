@@ -12,8 +12,8 @@ android {
         applicationId = "app.svala.phone"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = rootProject.extra["svalaVersionCode"] as Int
+        versionName = rootProject.extra["svalaVersionName"] as String
     }
     signingConfigs {
         // Release signing comes from the environment (CI secrets, or your own key). Without

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Installing updates the server hands out (see Updater). Android still asks the person
+         once to allow installs from Svala, and to confirm each update. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <receiver
+            android:name="app.svala.core.InstallReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

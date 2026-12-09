@@ -71,6 +71,7 @@ import app.svala.core.Series
 import app.svala.core.SvalaApi
 import app.svala.core.Catalog
 import app.svala.core.Screen
+import app.svala.core.Updater
 
 @Composable
 fun HomeScreen() {
@@ -79,6 +80,7 @@ fun HomeScreen() {
     val catalog = app.catalog ?: return
     // Fresh rows each time Home shows (progress changes after watching); cached ones show meanwhile.
     LaunchedEffect(catalog) { catalog.refreshHome() }
+    LaunchedEffect(api) { app.updater.check(api) }
     val libs = catalog.libraries.orEmpty()
     // Home, each library, then the profile.
     val tabs = listOf("Home") + libs.map { it.name } + listOf(app.user?.name ?: "Profile")
@@ -107,6 +109,7 @@ fun HomeScreen() {
                 }
             }
         }
+        UpdateBar(api)
         if (catalog.home == null) catalog.error?.let { Text("Can't reach the server: $it", modifier = Modifier.padding(48.dp)) }
         Box(Modifier.fillMaxSize()) {
             when {
@@ -369,6 +372,53 @@ private fun Devices() {
                     )
                 },
             )
+        }
+    }
+}
+
+/** A newer version of the app on the server: offer it, and show how installing it goes. */
+@Composable
+private fun UpdateBar(api: SvalaApi) {
+    val app = LocalApp.current
+    val u = app.updater
+    val next = u.available ?: return
+    // Coming back from Android's "allow installs" page: start the update right away.
+    var askedForPermission by remember { mutableStateOf(false) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, askedForPermission) {
+        if (!askedForPermission) return@LaunchedEffect
+        lifecycle.currentStateFlow.collect {
+            if (it == androidx.lifecycle.Lifecycle.State.RESUMED && u.canInstall()) {
+                askedForPermission = false
+                u.install(api)
+            }
+        }
+    }
+    Row(
+        Modifier.padding(start = 48.dp, end = 48.dp, top = 12.dp)
+            .background(Panel, RoundedCornerShape(Tokens.radius.dp))
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Text(
+            when (val s = u.state) {
+                is Updater.State.Downloading -> "Downloading Svala ${next.versionName}… ${(s.fraction * 100).toInt()} %"
+                Updater.State.Installing -> "Installing Svala ${next.versionName}…"
+                is Updater.State.Failed -> "Couldn't update: ${s.message}"
+                Updater.State.Idle -> if (askedForPermission) "Allow Svala to install apps, then press Back." else "Svala ${next.versionName} is available."
+            },
+            color = if (u.state is Updater.State.Failed) Bad else TextColor,
+        )
+        if (u.state is Updater.State.Idle || u.state is Updater.State.Failed) {
+            androidx.tv.material3.Button(onClick = {
+                if (u.canInstall()) {
+                    app.viewModelScope.launch { u.install(api) }
+                } else {
+                    askedForPermission = true
+                    u.openInstallSettings()
+                }
+            }) { Text("Update") }
         }
     }
 }

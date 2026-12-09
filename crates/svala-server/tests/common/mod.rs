@@ -163,14 +163,21 @@ pub async fn app_with(
 ) -> App {
     let store = Arc::new(subs::SubStore::new(env.root.join("cache/subs")));
     store.set_background_enabled(background_subs);
-    let router = api::router(api::AppState::new(
-        env.pool.clone(),
-        stream::Limits::new(1, 2),
-        store,
-        svala_server::jobs::JobRunner::start_with(env.pool.clone(), identify)
-            .await
-            .unwrap(),
-    ));
+    let router = api::router(
+        api::AppState::new(
+            env.pool.clone(),
+            stream::Limits::new(1, 2),
+            store,
+            svala_server::jobs::JobRunner::start_with(env.pool.clone(), identify)
+                .await
+                .unwrap(),
+        )
+        .with_paths(api::ServerPaths {
+            backup_dir: Some(env.root.join("backups")),
+            apps_dir: Some(env.root.join("apps")),
+            ..Default::default()
+        }),
+    );
     let anon = App {
         router,
         token: None,

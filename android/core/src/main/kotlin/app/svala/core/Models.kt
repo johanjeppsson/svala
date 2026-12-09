@@ -283,3 +283,17 @@ data class Device(
 fun genresAndRating(genres: List<String>, rating: Double?, ageRating: String? = null, max: Int = 3): String =
     (listOfNotNull(ageRating) + genres.take(max) + listOfNotNull(rating?.let { "★ %.1f".format(java.util.Locale.ROOT, it) }))
         .joinToString(" · ")
+
+/** An app the server hands out, so the apps can update without an app store. */
+@Serializable
+data class ClientApp(
+    /** `phone` or `tv`. */
+    val platform: String,
+    val versionCode: Long,
+    val versionName: String,
+    val sizeBytes: Long,
+    val downloadUrl: String,
+)
+
+@Serializable
+data class ClientAppList(val items: List<ClientApp>)

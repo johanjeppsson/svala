@@ -42,6 +42,20 @@ Libraries can also be added through the API (`POST /api/v1/libraries`); the serv
 them on a schedule (hourly by default) and on demand. A folder that suddenly looks empty (e.g. an
 unmounted network share) fails the scan instead of removing the library's contents.
 
+## Running it for real
+
+`scripts/deploy.sh` builds the server and the Android apps from a checkout and installs them as a
+systemd user service (`contrib/svala.service`). Everything lives in `~/.local/share/svala`:
+
+- `svala.db`, the database, with a copy made every day into `backups/` (the last 7 are kept; the
+  admin dashboard shows the latest). To restore one, stop the service and copy it over `svala.db`.
+- `cache/`: artwork, extracted subtitles. Safe to delete; it's rebuilt.
+- `apps/`: the Android apps. Installed apps check here and offer updates on their Home screen, so
+  new versions arrive without an app store. The dashboard links them for a first install.
+
+Re-run `scripts/deploy.sh` to update. Run `loginctl enable-linger $USER` once so the service starts
+at boot and keeps running after you log out.
+
 ## API
 
 Everything (web UI, Android apps, third-party clients) uses the same versioned HTTP API under

@@ -10,6 +10,63 @@
     "version": "1"
   },
   "paths": {
+    "/api/v1/apps": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "The Android apps this server offers, with their versions. No sign-in needed, so an app can\ncheck for an update before anyone has signed in.",
+        "operationId": "getApps",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientAppList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{platform}/apk": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Download an app's APK.",
+        "operationId": "downloadApp",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "path",
+            "description": "`phone` or `tv`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The APK",
+            "content": {
+              "application/vnd.android.package-archive": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/profiles": {
       "get": {
         "tags": [
@@ -5163,6 +5220,40 @@
           }
         }
       },
+      "BackupStatus": {
+        "type": "object",
+        "description": "The daily copies of the database.",
+        "required": [
+          "dir",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "description": "How many there are (the newest 7 are kept).",
+            "minimum": 0
+          },
+          "dir": {
+            "type": "string",
+            "description": "The folder they're in."
+          },
+          "last_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the newest was made; null if there is none yet."
+          },
+          "last_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "Candidate": {
         "type": "object",
         "description": "A possible match on TMDB.",
@@ -5241,6 +5332,63 @@
           },
           "mode": {
             "$ref": "#/components/schemas/PlaybackMode"
+          }
+        }
+      },
+      "ClientApp": {
+        "type": "object",
+        "description": "An app this server can hand out.",
+        "required": [
+          "platform",
+          "version_code",
+          "version_name",
+          "size_bytes",
+          "download_url"
+        ],
+        "properties": {
+          "download_url": {
+            "type": "string",
+            "description": "Where to download the APK (relative to the server).",
+            "example": "/api/v1/apps/tv/apk"
+          },
+          "platform": {
+            "type": "string",
+            "description": "`phone` or `tv`.",
+            "example": "tv"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "version_code": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Android `versionCode`: a newer build always has a higher one."
+          },
+          "version_name": {
+            "type": "string",
+            "example": "0.1.240"
+          }
+        }
+      },
+      "ClientAppList": {
+        "type": "object",
+        "description": "The apps on this server.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientApp"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -7363,6 +7511,17 @@
           "warnings"
         ],
         "properties": {
+          "backups": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupStatus",
+                "description": "Null when the server wasn't given a backup folder (e.g. in tests)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cache_bytes": {
             "type": "integer",
             "format": "int64",

@@ -158,6 +158,9 @@ const PUBLIC_OPERATIONS: &[&str] = &[
     "setup",
     "listProfiles",
     "signIn",
+    // The apps check for updates before anyone signs in.
+    "getApps",
+    "downloadApp",
 ];
 
 #[test]

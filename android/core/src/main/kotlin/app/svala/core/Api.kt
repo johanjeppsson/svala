@@ -66,6 +66,8 @@ class SvalaApi(
     suspend fun signIn(req: SignInRequest): Session = send("POST", "auth/sessions", req)
     suspend fun signOut() = sendNoContent("DELETE", "auth/sessions/current")
     suspend fun me(): Me = get("me")
+    /** The Android apps the server hands out (see [Updater]). */
+    suspend fun apps(): ClientAppList = get("apps")
 
     suspend fun libraries(): Page<Library> = get("libraries", "limit" to "500")
     suspend fun series(libraryId: Long? = null, limit: Int = 500, offset: Int = 0): Page<Series> =

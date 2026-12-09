@@ -44,6 +44,12 @@ enum Cmd {
         /// Where extracted subtitles etc. are cached.
         #[arg(long, default_value = "cache")]
         cache_dir: PathBuf,
+        /// Where daily copies of the database go (the last 7 are kept).
+        #[arg(long, default_value = "backups")]
+        backup_dir: PathBuf,
+        /// Where the Android apps to hand out are (phone.apk + phone.json, tv.apk + tv.json).
+        #[arg(long, default_value = "apps")]
+        apps_dir: PathBuf,
     },
     /// Print the OpenAPI description of the HTTP API (committed as docs/openapi.json).
     Openapi,
@@ -105,7 +111,10 @@ async fn main() -> Result<()> {
             max_transcodes,
             max_remux,
             cache_dir,
+            backup_dir,
+            apps_dir,
         } => {
+            tokio::spawn(svala_server::backup::run(pool.clone(), backup_dir.clone()));
             let limits = stream::Limits::new(max_transcodes, max_remux);
             limits.load_settings(&pool).await?;
             let subs = std::sync::Arc::new(subs::SubStore::new(cache_dir.join("subs")));
@@ -130,6 +139,8 @@ async fn main() -> Result<()> {
                 api::ServerPaths {
                     db: Some(cli.db.clone()),
                     cache_dir: Some(cache_dir.clone()),
+                    backup_dir: Some(backup_dir),
+                    apps_dir: Some(apps_dir),
                 },
             );
             tokio::spawn(svala_server::artwork::run_warmer(
