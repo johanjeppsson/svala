@@ -2,6 +2,7 @@
 //!
 //! Conventions are documented in `docs/API.md`.
 
+pub mod apps;
 pub mod auth;
 pub mod dashboard;
 pub mod devices;
@@ -48,6 +49,10 @@ pub struct AppState {
 pub struct ServerPaths {
     pub db: Option<std::path::PathBuf>,
     pub cache_dir: Option<std::path::PathBuf>,
+    /// Daily database copies ([crate::backup]).
+    pub backup_dir: Option<std::path::PathBuf>,
+    /// The Android apps to hand out ([apps]).
+    pub apps_dir: Option<std::path::PathBuf>,
 }
 
 impl AppState {
@@ -216,6 +221,8 @@ impl utoipa::Modify for SecuritySchemes {
         dashboard::stop_playback,
         dashboard::server_status,
         dashboard::recent_logs,
+        apps::list_apps,
+        apps::download_app,
         openapi_json,
     ),
     tags(
@@ -349,6 +356,8 @@ pub fn router(state: AppState) -> axum::Router {
             get(playback::subtitle),
         )
         .route("/system/info", get(system::info))
+        .route("/apps", get(apps::list_apps))
+        .route("/apps/{platform}/apk", get(apps::download_app))
         .route(
             "/system/settings",
             get(system::get_settings).patch(system::patch_settings),

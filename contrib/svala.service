@@ -1,0 +1,18 @@
+# Svala as a systemd user service. Installed by scripts/deploy.sh; by hand:
+#   cp contrib/svala.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now svala
+#   loginctl enable-linger "$USER"   # start at boot, keep running after logging out
+[Unit]
+Description=Svala media server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Database, cache, backups and the Android apps all live here (see scripts/deploy.sh).
+WorkingDirectory=%h/.local/share/svala
+ExecStart=%h/.local/share/svala/bin/svala-server --db svala.db serve --listen 0.0.0.0:8580
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

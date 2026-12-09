@@ -133,6 +133,18 @@ pub async fn stop_playback(
     }
 }
 
+/// The daily copies of the database.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct BackupStatus {
+    /// The folder they're in.
+    pub dir: String,
+    /// How many there are (the newest 7 are kept).
+    pub count: usize,
+    /// When the newest was made; null if there is none yet.
+    pub last_at: Option<String>,
+    pub last_bytes: Option<u64>,
+}
+
 /// Free and total space of one filesystem.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct DiskUsage {
@@ -176,6 +188,8 @@ pub struct ServerStatus {
     /// One entry per filesystem in use (database, cache, library folders).
     pub disks: Vec<DiskUsage>,
     pub streams: StreamUsage,
+    /// Null when the server wasn't given a backup folder (e.g. in tests).
+    pub backups: Option<BackupStatus>,
     /// Things an admin should look at, in plain language. Empty when all is well.
     pub warnings: Vec<String>,
 }
@@ -267,6 +281,26 @@ pub async fn server_status(
         ));
     }
 
+    let backups = s.paths.backup_dir.as_ref().map(|dir| {
+        let list = crate::backup::list(dir);
+        let newest = list.first();
+        // A day between copies, plus a day of slack before it's worth a warning.
+        let stale = newest
+            .is_none_or(|b| crate::accounts::now() - b.made_at > 2 * crate::backup::EVERY_SECS);
+        if stale && crate::accounts::now() - s.started_at > 3600 {
+            warnings.push(format!(
+                "No recent database backup in {}. See recent log messages for why.",
+                dir.display()
+            ));
+        }
+        BackupStatus {
+            dir: dir.display().to_string(),
+            count: list.len(),
+            last_at: newest.map(|b| rfc3339(b.made_at)),
+            last_bytes: newest.map(|b| b.bytes),
+        }
+    });
+
     let errors = logs::recent()
         .iter()
         .filter(|e| e.level == tracing::Level::ERROR)
@@ -295,6 +329,7 @@ pub async fn server_status(
             None => 0,
         },
         disks,
+        backups,
         streams: StreamUsage {
             transcodes_active: s.limits.transcode.active(),
             transcodes_max: s.limits.transcode.max(),

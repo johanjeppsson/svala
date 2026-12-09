@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod activity;
 pub mod api;
 pub mod artwork;
+pub mod backup;
 pub mod db;
 pub mod identify;
 pub mod jobs;

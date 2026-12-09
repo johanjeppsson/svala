@@ -7,6 +7,11 @@
   let sessions = $state<S['PlaybackSession'][]>([]);
   let status = $state<S['ServerStatus'] | null>(null);
   let logs = $state<S['LogEntry'][]>([]);
+  let apps = $state<S['ClientApp'][]>([]);
+  // Which apps the server hands out changes only on a deploy: once per visit is enough.
+  api(() => client.GET('/api/v1/apps'))
+    .then((r) => (apps = r.items))
+    .catch(() => {});
   let errorsOnly = $state(false);
   let showAllLogs = $state(false);
 
@@ -132,6 +137,20 @@
       <div class="dim small">Up for</div>
       <div class="big">{uptime(status.uptime_seconds)}</div>
       <div class="dim small">Svala {status.version} · ffmpeg {status.ffmpeg_version ?? 'missing'}</div>
+    </div>
+    <div class="panel stat">
+      <div class="dim small">Last database backup</div>
+      <div class="big">{status.backups?.last_at ? ago(status.backups.last_at) : 'None yet'}</div>
+      <div class="dim small" title={status.backups?.dir}>
+        {status.backups ? `${status.backups.count} kept · ${bytes(status.backups.last_bytes)} · daily` : 'Backups are off'}
+      </div>
+    </div>
+    <div class="panel stat">
+      <div class="dim small">Android apps</div>
+      <div class="big">{apps.length ? apps.map((a) => a.version_name).filter((v, i, all) => all.indexOf(v) === i).join(' · ') : 'None'}</div>
+      <div class="dim small">
+        {#each apps as a, i (a.platform)}{#if i}{' · '}{/if}<a href={a.download_url} download>{a.platform === 'tv' ? 'TV' : 'Phone'} ({bytes(a.size_bytes)})</a>{:else}Not published on this server{/each}
+      </div>
     </div>
     <div class="panel stat">
       <div class="dim small">Storage used by Svala</div>

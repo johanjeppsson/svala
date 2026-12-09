@@ -27,9 +27,13 @@ sealed interface Screen {
 
 /**
  * App state shared by the TV and phone apps: the server, the signed-in profile, loaded content
- * and where the user is. Each app subclasses it with its name (see [capabilities]).
+ * and where the user is. Each app subclasses it with its name (see [capabilities]) and which
+ * build it is (`phone` or `tv`, for [updater]).
  */
-abstract class AppViewModel(app: Application, clientName: String) : AndroidViewModel(app) {
+abstract class AppViewModel(app: Application, clientName: String, platform: String) : AndroidViewModel(app) {
+    /** Newer versions of this app from the server (see [Updater]). */
+    val updater = Updater(app, platform)
+
     private val store = SessionStore(app)
     private val snapshotFile = File(app.filesDir, "snapshot.json")
 
